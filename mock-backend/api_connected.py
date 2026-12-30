@@ -1,274 +1,253 @@
 """
-api_connected.py (v4 - Crash Fix)
-
-This is the main, ML-CONNECTED backend server.
-
-** CHANGELOG (v4) **
--   FIXED: "index 4 is out of bounds" crash.
--   Added a slice [0:4, :] to explicitly select only the 4 EEG
-    channels and ignore the 5th (AUX) channel from the LSL stream.
--   Kept the DEBUG print statements.
+api_connected.py
+Main FastAPI backend for NeuroSync:
+- Real-time Muse 2 EEG DSP + ML state classification (Replay & Live LSL modes)
+- Server-Sent Events (SSE) live stream endpoint
+- Custom .npz/.csv EEG upload & scenario switching
+- SQLite session persistence
+- 24-student real-EEG classroom cohort simulation
 """
-from fastapi import FastAPI, APIRouter, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-import numpy as np
-import random
-from typing import Literal, Dict, Any
-import joblib # For loading the model
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
 import logging
-import uvicorn
 import math
+import os
+import sys
+import time
+from contextlib import asynccontextmanager
+from typing import Any, Optional
 
-# --- 1. Import all our project files ---
-try:
-    # Import data access from fetch_data module
-    from fetch_data import get_latest_eeg_data, start_streaming, stop_streaming, muse_buffer
-    
-    # Import the REAL pipeline functions
-    from ml_pipeline import (
-        extract_basic_eeg_features, 
-        extract_basic_ppg_features, 
-        flatten_features
-    )
-except ImportError as e:
-    print("="*50)
-    print(f"FATAL ERROR: Could not import a project file: {e}")
-    print("Please make sure 'api_connected.py', 'ml_pipeline.py', and 'fetch_data.py' are all in the same directory.")
-    print("="*50)
-    exit()
+import joblib
+import numpy as np
+import uvicorn
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
+BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
 
-# --- 2. Configure Logging ---
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-
-# --- 3. Load the "Brain" at Startup ---
-MODEL_FILENAME = "mental_state_model.pkl"
-SCALER_FILENAME = "data_scaler.pkl"
-try:
-    model = joblib.load(MODEL_FILENAME)
-    scaler = joblib.load(SCALER_FILENAME)
-    logger.info("--- ML Model and Scaler loaded successfully. ---")
-except FileNotFoundError:
-    logger.warning(f"--- WARNING: Could not find {MODEL_FILENAME} or {SCALER_FILENAME}. ---")
-    logger.warning("--- This is likely because they are in the parent folder. ---")
-    logger.warning("--- Please move them into this directory. ---")
-    logger.warning("--- API will run with DUMMY model. ---")
-    model = None
-    scaler = None
-
-# Define the constants our pipeline needs
-CHANNEL_NAMES = np.array(['TP9', 'AF7', 'AF8', 'TP10'])
-
-
-# --- 4. Define API Data Models ---
-class MLStateDetectionResponse(BaseModel):
-    """Response model for ML state detection endpoint"""
-    primary_state: str # Use str for flexibility (e.g., 'neutral')
-    probabilities: dict[str, float]
-    ppg_metrics: dict[str, Any] # Add ppg_metrics to the response
-
-
-# --- 5. Initialize FastAPI App & Router ---
-app = FastAPI(
-    title="NeuroSync BCI API (ML Connected)",
-    description="Backend API for Muse 2 EEG headset data processing and insights",
-    version="2.0.0"
+from classroom_sim import compute_classroom_snapshot, get_cohort_timeline  # noqa: E402
+from fetch_data import (  # noqa: E402
+    configure_stream,
+    get_latest_eeg_data,
+    get_stream_status,
+    load_custom_eeg_bytes,
+    muse_buffer,
+    start_streaming,
+    stop_streaming,
 )
-router = APIRouter()
+from ml_pipeline import (  # noqa: E402
+    CHANNEL_NAMES,
+    extract_basic_eeg_features,
+    extract_basic_ppg_features,
+    flatten_features,
+    summarize_eeg_window,
+)
+from sessions_db import clear_sessions, init_db, list_sessions, record_session  # noqa: E402
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("neurosync.api")
+
+MODEL_PATH = os.path.join(BACKEND_DIR, "mental_state_model.pkl")
+SCALER_PATH = os.path.join(BACKEND_DIR, "data_scaler.pkl")
+METRICS_PATH = os.path.join(BACKEND_DIR, "model_metrics.json")
+
+model = None
+scaler = None
+model_metrics: dict[str, Any] = {}
+
+try:
+    model = joblib.load(MODEL_PATH)
+    scaler = joblib.load(SCALER_PATH)
+    if os.path.exists(METRICS_PATH):
+        with open(METRICS_PATH, "r", encoding="utf-8") as f:
+            model_metrics = json.load(f)
+    logger.info("Loaded ML model (%s) and scaler successfully.", type(model).__name__)
+except FileNotFoundError:
+    logger.warning("Model/scaler artifacts not found in %s; falling back to heuristic mode.", BACKEND_DIR)
 
 
-# --- 6. The REAL ML Pipeline Function ---
-def process_ml_state_detection(eeg_data: np.ndarray, ppg_data: np.ndarray = None) -> dict:
-    """
-    Process EEG data through the REAL ML pipeline.
-    This function replaces the dummy one.
-    """
-    
-    # --- Get Sampling Rates (from the buffer, with defaults) ---
-    eeg_sfreq = muse_buffer.sampling_rate or 256.0
-    ppg_sfreq = 64.0 # We'll assume a default if not present
+# --- Pydantic Schemas ---
+class StreamConfigRequest(BaseModel):
+    mode: Optional[str] = None
+    scenario: Optional[str] = None
+    paused: Optional[bool] = None
 
-    # --- 1. Run EEG Pipeline ---
-    # Process the 10s chunk into 2s epochs
-    eeg_epochs, _ = extract_basic_eeg_features(
-        eeg_data, eeg_sfreq, CHANNEL_NAMES, 
-        epoch_sec=2.0, overlap_sec=1.0 # 10s data -> 9 epochs
-    )
-    
-    # --- 2. Run PPG Pipeline ---
-    # We pass None because fetch_data.py doesn't support PPG
-    ppg_features = extract_basic_ppg_features(None, ppg_sfreq)
-    
-    if not eeg_epochs:
-        # Insufficient data, return neutral state
-        logger.warning("No valid EEG epochs found in 10s chunk.")
-        return {
-            "primary_state": "neutral",
-            "probabilities": {"focus": 0.33, "calm": 0.33, "stress": 0.0, "neutral": 0.34},
-            "ppg_metrics": ppg_features
-        }
 
-    # --- 3. Flatten features ---
-    X, _ = flatten_features(eeg_epochs, ppg_features, CHANNEL_NAMES)
-    
-    if X.shape[0] == 0:
-        raise Exception("Feature flattening produced no data.")
-    
-    # --- 4. Scale and Predict ---
-    X_scaled = scaler.transform(X)
-    
-    # Get probabilities for ALL epochs in the 10s chunk
-    epoch_probabilities = model.predict_proba(X_scaled)
-    
-    # Average the probabilities across all epochs
-    avg_probabilities_vec = np.mean(epoch_probabilities, axis=0)
-    
-    # Get the final class names and primary state
-    classes = model.classes_
-    primary_state = classes[np.argmax(avg_probabilities_vec)]
-    
-    # Build the probability dictionary
-    prob_dict = {classes[i]: avg_probabilities_vec[i] for i in range(len(classes))}
-    
-    # --- START DEBUGGING ---
-    # We will print the *average* features for the 10s chunk
-    avg_features_scaled = np.mean(X_scaled, axis=0)
-    # print this in a nice format, rounded to 2 decimal places
-    print(f"DEBUG: Avg features (SCALED): {np.round(avg_features_scaled, 2)}")
-    print(f"DEBUG: Probabilities: {np.round(avg_probabilities_vec, 2)}")
-    print(f"DEBUG: Predicted State: {primary_state}")
-    # --- END DEBUGGING ---
-    
-    # Ensure all 3 of our classes are present, even if model didn't train on one
-    for state in ["focus", "calm", "stress", "neutral"]:
-        if state not in prob_dict:
-            prob_dict[state] = 0.0
-         
-    return {
-        "primary_state": primary_state,
-        "probabilities": prob_dict,
-        "ppg_metrics": ppg_features
-    }
+class UploadEEGRequest(BaseModel):
+    filename: str
+    content_base64: str
 
-def process_dummy_model(eeg_data: np.ndarray) -> dict:
-    """The dummy model, kept as a fallback."""
-    logger.info("--- Using DUMMY model ---")
+
+class SessionRecordRequest(BaseModel):
+    duration_seconds: int
+    avg_focus: float
+    avg_stress: float
+    avg_calm: float = 0.0
+    dominant_state: str = "focus"
+    scenario: str = "lecture_arc"
+    completed: bool = True
+
+
+# --- Core Inference ---
+def process_dummy_model(eeg_data: np.ndarray) -> dict[str, Any]:
     if eeg_data.size == 0:
         return {
             "primary_state": "neutral",
             "probabilities": {"focus": 0.33, "calm": 0.33, "stress": 0.0, "neutral": 0.34},
-            "ppg_metrics": {"bpm": None, "rmssd": None}
+            "ppg_metrics": {"bpm": None, "rmssd": None},
+            "band_powers": {"delta": 0.0, "theta": 0.0, "alpha": 0.0, "beta": 0.0, "gamma": 0.0},
+            "relative_band_powers": {"delta": 20.0, "theta": 20.0, "alpha": 20.0, "beta": 20.0, "gamma": 20.0},
+            "cognitive_indices": {
+                "engagement_index": 0.0,
+                "alpha_theta_ratio": 0.0,
+                "stress_ratio": 0.0,
+                "frontal_alpha_asymmetry": 0.0,
+            },
+            "signal_quality": "poor",
+            "clean_epoch_ratio": 0.0,
+            "waveform_preview": [],
+            "stream_status": get_stream_status(),
         }
-    
-    # --- FIX: Ensure we only process 4 channels ---
-    eeg_data_4ch = eeg_data[0:4, :]
-    power = float(np.mean(np.square(eeg_data_4ch)))
-    
-    # Use tanh, a function that maps -inf to +inf to a -1 to +1 range
-    # We'll center it around 50 (a guess for 'normal' power)
+
+    eeg_4ch = eeg_data[0:4, :]
+    power = float(np.mean(np.square(eeg_4ch)))
     score = math.tanh((power - 50.0) / 50.0)
-    
-    # score = -1 (low power) -> focus = 0, calm = 1
-    # score = 0 (mid power)  -> focus = 0.5, calm = 0.5
-    # score = +1 (high power) -> focus = 1, calm = 0
     focus = max(0.0, 0.5 + 0.5 * score)
     calm = max(0.0, 0.5 - 0.5 * score)
-    neutral = max(0.0, 1.0 - (focus + calm)) # Leftover
-    
-    # Normalize
+    neutral = max(0.0, 1.0 - (focus + calm))
     total = focus + calm + neutral or 1.0
     probs = {
-        "focus": focus / total, 
-        "calm": calm / total, 
-        "stress": 0.0, # Dummy model doesn't predict stress
-        "neutral": neutral / total
+        "focus": round(focus / total, 4),
+        "calm": round(calm / total, 4),
+        "stress": 0.0,
+        "neutral": round(neutral / total, 4),
     }
-    
-    primary = max(probs, key=probs.get)
-    
     return {
-        "primary_state": primary,
+        "primary_state": max(probs, key=probs.get),
         "probabilities": probs,
-        "ppg_metrics": {"bpm": None, "rmssd": None}
+        "ppg_metrics": {"bpm": None, "rmssd": None},
+        "band_powers": {"delta": 0.0, "theta": 0.0, "alpha": 0.0, "beta": 0.0, "gamma": 0.0},
+        "relative_band_powers": {"delta": 20.0, "theta": 20.0, "alpha": 20.0, "beta": 20.0, "gamma": 20.0},
+        "cognitive_indices": {
+            "engagement_index": 0.0,
+            "alpha_theta_ratio": 0.0,
+            "stress_ratio": 0.0,
+            "frontal_alpha_asymmetry": 0.0,
+        },
+        "signal_quality": "fair",
+        "clean_epoch_ratio": 1.0,
+        "waveform_preview": [],
+        "stream_status": get_stream_status(),
     }
 
 
-# --- 7. The API Endpoints ---
-@router.get("/student/insights", response_model=MLStateDetectionResponse)
-def ml_detect_state(window_seconds: int = Query(10, ge=2, le=60)):
+def process_ml_state_detection(eeg_data_samples_x_ch: np.ndarray) -> dict[str, Any]:
     """
-    Detect mental state using ML pipeline on 10 seconds of Muse 2 data.
+    Run full DSP + ML classification on (n_samples, 4) EEG array.
     """
-    try:
-        # Get 10 seconds of EEG data from buffer
-        # Data shape from fetch_data is (channels, samples),
-        # and could be 5 channels (4 EEG + 1 AUX)
-        raw_eeg_from_buffer = get_latest_eeg_data(window_seconds=window_seconds)
-        
-        # --- FIX: Explicitly select only the first 4 channels ---
-        # This drops the 5th (AUX) channel and makes our app robust
-        eeg_data_ch_x_samples = raw_eeg_from_buffer[0:4, :] 
-        # --- END FIX ---
-        
-        # Our pipeline expects (samples, channels)
-        if eeg_data_ch_x_samples.shape[1] < (muse_buffer.sampling_rate * 2): # Not enough for one epoch
-            logger.warning(f"Not enough data in buffer ({eeg_data_ch_x_samples.shape[1]} samples), returning neutral.")
-            # Pass the 4-channel data to the dummy model
-            return MLStateDetectionResponse(**process_dummy_model(eeg_data_ch_x_samples)) # Return neutral
-        
-        eeg_data_samples_x_ch = eeg_data_ch_x_samples.T
+    eeg_sfreq = float(muse_buffer.sampling_rate or 256.0)
+    eeg_epochs, filtered_eeg = extract_basic_eeg_features(
+        eeg_data_samples_x_ch,
+        eeg_sfreq,
+        CHANNEL_NAMES,
+        epoch_sec=4.0,
+        overlap_sec=3.0,
+    )
+    ppg_features = extract_basic_ppg_features(None, 64.0)
+    signal_summary = summarize_eeg_window(
+        eeg_epochs,
+        filtered_eeg,
+        eeg_sfreq,
+        CHANNEL_NAMES,
+        preview_seconds=3.0,
+        preview_points=96,
+    )
 
-        # Check if streaming is active
-        if muse_buffer.last_update_time is None:
-            raise HTTPException(status_code=503, detail="Muse 2 streaming service not started.")
+    if not eeg_epochs or model is None or scaler is None:
+        fallback = process_dummy_model(eeg_data_samples_x_ch.T)
+        fallback.update(signal_summary)
+        return fallback
 
-        # --- Run the REAL model if it's loaded ---
-        if model and scaler:
-            logger.info("Processing with REAL ML model...")
-            # Pass the (samples, 4 channels) data to the real model
-            result = process_ml_state_detection(eeg_data_samples_x_ch)
-        else:
-            # Pass the (4 channels, samples) data to the dummy model
-            result = process_dummy_model(eeg_data_ch_x_samples) 
+    X, _ = flatten_features(eeg_epochs, ppg_features, CHANNEL_NAMES, include_ppg=False)
+    if X.shape[0] == 0:
+        return process_dummy_model(eeg_data_samples_x_ch.T)
 
-        return MLStateDetectionResponse(**result)
+    # Validate feature dimension alignment against loaded scaler
+    if getattr(scaler, "n_features_in_", X.shape[1]) != X.shape[1]:
+        logger.error(
+            "Feature count mismatch: pipeline produced %d, model expects %d.",
+            X.shape[1],
+            scaler.n_features_in_,
+        )
+        return process_dummy_model(eeg_data_samples_x_ch.T)
 
-    except Exception as e:
-        logger.exception(f"Error in ML state detection: {e}")
-        raise HTTPException(status_code=500, detail=f"Error in ML state detection: {str(e)}")
+    X_scaled = scaler.transform(X)
+    epoch_probabilities = model.predict_proba(X_scaled)
+    avg_vec = np.mean(epoch_probabilities, axis=0)
+    classes = [str(c) for c in model.classes_]
 
+    prob_dict = {classes[i]: round(float(avg_vec[i]), 4) for i in range(len(classes))}
+    primary_state = classes[int(np.argmax(avg_vec))]
 
-@router.get("/instructor/summary")
-def instructor_summary():
-    """
-    Get instructor dashboard summary with aggregated student metrics.
-    (This is still a DUMMY endpoint)
-    """
+    for state in ("focus", "calm", "stress", "neutral"):
+        prob_dict.setdefault(state, 0.0)
+
     return {
-        "module": random.choice(["Module 1", "Module 2", "Module 3"]),
-        "avg_focus": round(random.uniform(0.5, 0.9), 2),
-        "avg_stress": round(random.uniform(0.1, 0.3), 2),
-        "avg_engagement": round(random.uniform(0.5, 0.95), 2),
-        "students_high_stress": random.randint(1, 5),
-        "students_total": 30,
+        "primary_state": primary_state,
+        "probabilities": prob_dict,
+        "ppg_metrics": ppg_features,
+        **signal_summary,
+        "stream_status": get_stream_status(),
     }
 
-@app.get("/health")
-def health():
-    return {"status": "ok", "muse_streaming": muse_buffer.last_update_time is not None}
+
+def _compute_current_insights(window_seconds: int = 10) -> dict[str, Any]:
+    raw_eeg = get_latest_eeg_data(window_seconds=window_seconds)
+    eeg_4ch = raw_eeg[0:4, :]
+    sr = muse_buffer.sampling_rate or 256
+    if eeg_4ch.shape[1] < sr * 4:
+        return process_dummy_model(eeg_4ch)
+    return process_ml_state_detection(eeg_4ch.T)
 
 
-# --- 8. App Configuration (CORS, Router) ---
+# --- Lifespan & App ---
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    start_streaming()
+    logger.info("NeuroSync API started (mode=%s)", get_stream_status()["mode"])
+    try:
+        yield
+    finally:
+        stop_streaming()
+        logger.info("NeuroSync API stopped.")
 
-# --- FIX: Explicitly add all likely frontend ports ---
+
+app = FastAPI(
+    title="NeuroSync BCI API",
+    description="Real-time EEG cognitive state monitoring & hardware-free replay API",
+    version="3.0.0",
+    lifespan=lifespan,
+)
+
+extra_origins = [
+    o.strip()
+    for o in os.getenv("NEUROSYNC_CORS_ORIGINS", "").split(",")
+    if o.strip()
+]
 allowed_origins = [
-    "http://localhost:5173",  # Default Vite port
+    "http://localhost:5173",
     "http://127.0.0.1:5173",
-    "http://localhost:3000",  # From your vite.config.ts
+    "http://localhost:3000",
     "http://127.0.0.1:3000",
+    *extra_origins,
 ]
 
 app.add_middleware(
@@ -278,48 +257,154 @@ app.add_middleware(
     allow_headers=["*"],
     allow_credentials=True,
 )
-app.include_router(router)
+
+router = APIRouter()
 
 
-# --- 9. Startup/Shutdown Events ---
-# (Using deprecated on_event for compatibility with user's files)
-@app.on_event("startup")
-async def startup_event():
-    """Start the Muse 2 data streaming service when API starts"""
-    logger.info("="*50)
-    logger.info("Starting Muse 2 BCI API Server")
-    logger.info("="*50)
-    logger.info("Initializing Muse 2 streaming service...")
+@router.get("/health")
+def health():
+    status = get_stream_status()
+    return {
+        "status": "ok",
+        "muse_streaming": muse_buffer.last_update_time is not None,
+        "model_loaded": model is not None and scaler is not None,
+        "model_type": type(model).__name__ if model is not None else None,
+        **status,
+    }
+
+
+@router.get("/student/insights")
+def ml_detect_state(window_seconds: int = Query(10, ge=4, le=60)):
     try:
-        start_streaming()
-        logger.info("✓ Streaming service started successfully")
-        logger.info("API is ready to accept requests!")
-        logger.info("="*50)
+        return _compute_current_insights(window_seconds=window_seconds)
     except Exception as e:
-        logger.exception("⚠️  Fatal: Could not start streaming service.")
-        
-@app.on_event("shutdown")
-def on_shutdown():
-    logger.info("Stopping Muse stream...")
+        logger.exception("Error in /student/insights: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/stream/insights")
+async def stream_insights_sse(
+    request: Request,
+    window_seconds: int = Query(10, ge=4, le=60),
+):
+    """Server-Sent Events stream pushing student insights + classroom snapshot every 1.2s."""
+
+    async def event_generator():
+        started = time.monotonic()
+        max_stream_sec = 240.0 if os.getenv("VERCEL") else float("inf")
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                student = _compute_current_insights(window_seconds=window_seconds)
+                classroom = compute_classroom_snapshot(model, scaler, student)
+                payload = json.dumps({"student": student, "classroom": classroom})
+                yield f"data: {payload}\n\n"
+            except Exception as exc:
+                yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+            if (time.monotonic() - started) >= max_stream_sec:
+                break
+            await asyncio.sleep(1.2)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/stream/status")
+def stream_status():
+    return get_stream_status()
+
+
+@router.post("/stream/config")
+def update_stream_config(req: StreamConfigRequest):
+    return configure_stream(mode=req.mode, scenario=req.scenario, paused=req.paused)
+
+
+@router.post("/stream/upload")
+def upload_custom_eeg(req: UploadEEGRequest):
     try:
-        stop_streaming()
-        logger.info("Muse stream stopped.")
-    except Exception:
-        logger.exception("Failed to stop Muse stream.")
+        raw_bytes = base64.b64decode(req.content_base64)
+        return load_custom_eeg_bytes(req.filename, raw_bytes)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        logger.exception("Failed to load uploaded EEG: %s", exc)
+        raise HTTPException(status_code=400, detail=f"Invalid EEG file: {exc}")
 
 
-# --- 10. Main execution ---
+@router.get("/instructor/summary")
+def instructor_summary():
+    student = _compute_current_insights(window_seconds=10)
+    return compute_classroom_snapshot(model, scaler, student)
+
+
+@router.get("/instructor/classroom")
+def instructor_classroom():
+    student = _compute_current_insights(window_seconds=10)
+    return compute_classroom_snapshot(model, scaler, student)
+
+
+@router.get("/instructor/timeline")
+def instructor_timeline():
+    # Ensure at least one snapshot exists if queried before SSE starts
+    if not get_cohort_timeline():
+        student = _compute_current_insights(window_seconds=10)
+        compute_classroom_snapshot(model, scaler, student)
+    return {"points": get_cohort_timeline()}
+
+
+@router.get("/sessions/history")
+def get_sessions_history(limit: int = Query(20, ge=1, le=100)):
+    return {"sessions": list_sessions(limit=limit)}
+
+
+@router.post("/sessions/record")
+def create_session_record(req: SessionRecordRequest):
+    saved = record_session(
+        duration_seconds=req.duration_seconds,
+        avg_focus=req.avg_focus,
+        avg_stress=req.avg_stress,
+        avg_calm=req.avg_calm,
+        dominant_state=req.dominant_state,
+        scenario=req.scenario,
+        completed=req.completed,
+    )
+    return {"saved": saved}
+
+
+@router.delete("/sessions/history")
+def delete_sessions_history():
+    removed = clear_sessions()
+    return {"cleared": removed}
+
+
+@router.get("/model/info")
+def get_model_info():
+    if model_metrics:
+        return model_metrics
+    return {
+        "chosen_model": type(model).__name__ if model is not None else "HeuristicFallback",
+        "classes": [str(c) for c in model.classes_] if model is not None else ["calm", "focus", "stress"],
+        "n_features": int(getattr(scaler, "n_features_in_", 0)) if scaler is not None else 0,
+    }
+
+
+app.include_router(router)
+app.include_router(router, prefix="/api")
+
+
 if __name__ == "__main__":
-    print("\n🚀 Starting Muse 2 BCI API Server...")
-    print("   Please ensure muselsl is streaming in another terminal.")
-    print("   Test in browser: http://127.0.0.1:8000/student/insights")
-    print("   API Docs: http://127.0.0.1:8000/docs")
-    print("\n")
-    
     uvicorn.run(
-        "api_connected:app", 
+        "api_connected:app",
         host="127.0.0.1",
         port=8000,
         log_level="info",
-        reload=True 
+        reload=False,
     )

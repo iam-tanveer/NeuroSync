@@ -1,28 +1,34 @@
-import { useState, useEffect } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
+import { useState, useEffect, useRef } from 'react';
 import { Button } from '../ui/button';
-import { Badge } from '../ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Wind, Play, Pause, Clock, Heart } from 'lucide-react';
+import { Play, Pause, Clock, Waves } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useMuseData } from './useMuseData';
+
+type BreathPhase = 'inhale' | 'hold' | 'exhale' | 'rest';
 
 export function GuidedMeditation() {
   const [isActive, setIsActive] = useState(false);
-  const [phase, setPhase] = useState<'inhale' | 'hold' | 'exhale'>('inhale');
-  const [duration, setDuration] = useState(5); // minutes
-  const [breathPattern, setBreathPattern] = useState('4-4-4');
-  const [timeRemaining, setTimeRemaining] = useState(300); // seconds
+  const [phase, setPhase] = useState<BreathPhase>('inhale');
+  const [duration, setDuration] = useState(5);
+  const [breathPattern, setBreathPattern] = useState('4-4-4-4');
+  const [timeRemaining, setTimeRemaining] = useState(300);
   const [breathCount, setBreathCount] = useState(0);
 
-  // Parse breath pattern (e.g., "4-4-4" = 4s inhale, 4s hold, 4s exhale)
-  const [inhaleTime, holdTime, exhaleTime] = breathPattern.split('-').map(Number);
-  const cycleTime = inhaleTime + holdTime + exhaleTime;
+  const { calmScore, stressScore, relativeBandPowers } = useMuseData(isActive);
+
+  const parts = breathPattern.split('-').map(Number);
+  const inhaleTime = parts[0] || 4;
+  const holdTime = parts[1] || 4;
+  const exhaleTime = parts[2] || 4;
+  const restTime = parts[3] || 0;
+
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!isActive) return;
-
     const interval = setInterval(() => {
-      setTimeRemaining(prev => {
+      setTimeRemaining((prev) => {
         if (prev <= 1) {
           setIsActive(false);
           return 0;
@@ -30,73 +36,63 @@ export function GuidedMeditation() {
         return prev - 1;
       });
     }, 1000);
-
     return () => clearInterval(interval);
   }, [isActive]);
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive) {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      return;
+    }
 
-    let phaseTimer: NodeJS.Timeout;
-    
-    const cycleBreath = () => {
+    let cancelled = false;
+    const runCycle = () => {
+      if (cancelled) return;
       setPhase('inhale');
-      
-      setTimeout(() => {
+      timerRef.current = setTimeout(() => {
+        if (cancelled) return;
         setPhase('hold');
-        
-        setTimeout(() => {
+        timerRef.current = setTimeout(() => {
+          if (cancelled) return;
           setPhase('exhale');
-          setBreathCount(prev => prev + 1);
-          
-          setTimeout(() => {
-            if (isActive) cycleBreath();
+          setBreathCount((c) => c + 1);
+          timerRef.current = setTimeout(() => {
+            if (cancelled) return;
+            if (restTime > 0) {
+              setPhase('rest');
+              timerRef.current = setTimeout(runCycle, restTime * 1000);
+            } else {
+              runCycle();
+            }
           }, exhaleTime * 1000);
         }, holdTime * 1000);
       }, inhaleTime * 1000);
     };
 
-    cycleBreath();
-
+    runCycle();
     return () => {
-      if (phaseTimer) clearTimeout(phaseTimer);
+      cancelled = true;
+      if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [isActive, breathPattern]);
+  }, [isActive, inhaleTime, holdTime, exhaleTime, restTime]);
 
-  const getCircleSize = () => {
-    switch (phase) {
-      case 'inhale':
-        return 280;
-      case 'hold':
-        return 280;
-      case 'exhale':
-        return 140;
-      default:
-        return 140;
-    }
-  };
-
-  const getPhaseText = () => {
-    switch (phase) {
-      case 'inhale':
-        return 'Breathe In';
-      case 'hold':
-        return 'Hold';
-      case 'exhale':
-        return 'Breathe Out';
-    }
-  };
-
-  const getPhaseColor = () => {
-    switch (phase) {
-      case 'inhale':
-        return '#3b82f6'; // blue
-      case 'hold':
-        return '#8b5cf6'; // purple
-      case 'exhale':
-        return '#06b6d4'; // cyan
-    }
-  };
+  const getCircleSize = () => (phase === 'inhale' || phase === 'hold' ? 230 : 128);
+  const getPhaseText = () =>
+    phase === 'inhale'
+      ? 'Breathe In'
+      : phase === 'hold'
+      ? 'Hold'
+      : phase === 'exhale'
+      ? 'Breathe Out'
+      : 'Hold Empty';
+  const getPhaseColor = () =>
+    phase === 'inhale'
+      ? '#3b82f6'
+      : phase === 'hold'
+      ? '#8b5cf6'
+      : phase === 'exhale'
+      ? '#06b6d4'
+      : '#475569';
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -104,255 +100,177 @@ export function GuidedMeditation() {
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const startMeditation = () => {
-    setIsActive(true);
-    setTimeRemaining(duration * 60);
-    setBreathCount(0);
-    setPhase('inhale');
-  };
-
-  const presets = [
-    { name: 'Beginner', pattern: '3-2-3', duration: 3 },
-    { name: 'Intermediate', pattern: '4-4-4', duration: 5 },
-    { name: 'Advanced', pattern: '4-7-8', duration: 10 },
-    { name: 'Box Breathing', pattern: '4-4-4-4', duration: 5 },
-  ];
+  const alphaPct = relativeBandPowers?.alpha ?? 0;
 
   return (
-    <div className="space-y-4">
-      {/* Session Controls */}
-      <Card className="border-indigo-200">
-        <CardHeader>
-          <CardTitle className="text-indigo-900">Guided Meditation</CardTitle>
-          <CardDescription>Breathing exercises for stress relief and focus</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <label className="text-slate-700">Duration (minutes)</label>
-              <Select 
-                value={duration.toString()} 
-                onValueChange={(val) => setDuration(Number(val))}
-                disabled={isActive}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="3">3 minutes</SelectItem>
-                  <SelectItem value="5">5 minutes</SelectItem>
-                  <SelectItem value="10">10 minutes</SelectItem>
-                  <SelectItem value="15">15 minutes</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="ns-panel" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div>
+          <div style={{ fontWeight: 600, fontSize: '1.05rem', color: '#f8fafc' }}>
+            Guided Breathing & EEG Biofeedback
+          </div>
+          <div style={{ fontSize: '0.84rem', color: '#94a3b8' }}>
+            Watch live Calm probability and 8–12 Hz Alpha power respond during breathing cycles
+          </div>
+        </div>
 
-            <div className="space-y-2">
-              <label className="text-slate-700">Breathing Pattern</label>
-              <Select 
-                value={breathPattern} 
-                onValueChange={setBreathPattern}
-                disabled={isActive}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="3-2-3">3-2-3 (Beginner)</SelectItem>
-                  <SelectItem value="4-4-4">4-4-4 (Box Breath)</SelectItem>
-                  <SelectItem value="4-7-8">4-7-8 (Relaxation)</SelectItem>
-                  <SelectItem value="5-5-5">5-5-5 (Deep Calm)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <label style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>Duration</label>
+            <Select
+              value={duration.toString()}
+              onValueChange={(val) => setDuration(Number(val))}
+              disabled={isActive}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="3">3 minutes</SelectItem>
+                <SelectItem value="5">5 minutes</SelectItem>
+                <SelectItem value="10">10 minutes</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
-          <Button
-            onClick={isActive ? () => setIsActive(false) : startMeditation}
-            size="lg"
-            className="w-full"
-            variant={isActive ? 'destructive' : 'default'}
-          >
-            {isActive ? (
-              <>
-                <Pause className="w-5 h-5 mr-2" />
-                Stop Meditation
-              </>
-            ) : (
-              <>
-                <Play className="w-5 h-5 mr-2" />
-                Start Meditation
-              </>
-            )}
-          </Button>
-        </CardContent>
-      </Card>
-
-      {/* Breathing Visualizer */}
-      <Card className="border-purple-200">
-        <CardContent className="py-12">
-          <div className="flex flex-col items-center justify-center space-y-8">
-            {/* Animated Circle */}
-            <div className="relative flex items-center justify-center" style={{ height: '320px' }}>
-              <motion.div
-                animate={{
-                  width: getCircleSize(),
-                  height: getCircleSize(),
-                }}
-                transition={{
-                  duration: phase === 'inhale' ? inhaleTime : phase === 'exhale' ? exhaleTime : 0.5,
-                  ease: 'easeInOut',
-                }}
-                style={{
-                  backgroundColor: getPhaseColor(),
-                  borderRadius: '50%',
-                  opacity: 0.7,
-                }}
-              />
-              
-              {/* Phase Text */}
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-center">
-                  <motion.div
-                    key={phase}
-                    initial={{ opacity: 0, scale: 0.8 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    className="text-white mb-2"
-                    style={{ fontSize: '2rem', fontWeight: 600 }}
-                  >
-                    {getPhaseText()}
-                  </motion.div>
-                  {isActive && (
-                    <div className="text-white opacity-80">
-                      {breathCount} breaths
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Timer Display */}
-            {isActive && (
-              <div className="flex items-center gap-2 text-slate-700">
-                <Clock className="w-5 h-5" />
-                <span className="text-slate-900">
-                  {formatTime(timeRemaining)} remaining
-                </span>
-              </div>
-            )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <label style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>Cadence</label>
+            <Select
+              value={breathPattern}
+              onValueChange={setBreathPattern}
+              disabled={isActive}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="4-4-4-4">4-4-4-4 (Box Breathing)</SelectItem>
+                <SelectItem value="4-4-4">4-4-4 (Equal Breath)</SelectItem>
+                <SelectItem value="4-7-8">4-7-8 (Deep Relaxation)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-        </CardContent>
-      </Card>
+        </div>
 
-      {/* Quick Presets */}
-      <Card className="border-blue-200">
-        <CardHeader>
-          <CardTitle className="text-blue-900">Quick Start Presets</CardTitle>
-          <CardDescription>Pre-configured meditation sessions</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {presets.map((preset, index) => (
-              <div
-                key={index}
-                className="p-4 border border-blue-200 rounded-lg hover:bg-blue-50 cursor-pointer transition-colors"
-                onClick={() => {
-                  if (!isActive) {
-                    setBreathPattern(preset.pattern);
-                    setDuration(preset.duration);
-                  }
-                }}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <div className="text-blue-900">{preset.name}</div>
-                  <Badge variant="outline" className="bg-blue-100 text-blue-700">
-                    {preset.duration} min
-                  </Badge>
-                </div>
-                <div className="text-slate-600">
-                  Pattern: {preset.pattern}
-                </div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Benefits & Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="border-green-200 bg-green-50">
-          <CardContent className="pt-6">
-            <div className="flex items-start gap-3">
-              <div className="p-2 bg-green-200 rounded-lg">
-                <Wind className="w-5 h-5 text-green-700" />
-              </div>
-              <div>
-                <div className="text-green-900 mb-1">Reduces Stress</div>
-                <div className="text-green-700">30% avg reduction after 5 min</div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-blue-200 bg-blue-50">
-          <CardContent className="pt-6">
-            <div className="flex items-start gap-3">
-              <div className="p-2 bg-blue-200 rounded-lg">
-                <Heart className="w-5 h-5 text-blue-700" />
-              </div>
-              <div>
-                <div className="text-blue-900 mb-1">Improves Focus</div>
-                <div className="text-blue-700">25% boost in concentration</div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-purple-200 bg-purple-50">
-          <CardContent className="pt-6">
-            <div className="flex items-start gap-3">
-              <div className="p-2 bg-purple-200 rounded-lg">
-                <Clock className="w-5 h-5 text-purple-700" />
-              </div>
-              <div>
-                <div className="text-purple-900 mb-1">Your Total</div>
-                <div className="text-purple-700">45 min this week</div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        <Button
+          onClick={() => {
+            if (isActive) {
+              setIsActive(false);
+            } else {
+              setTimeRemaining(duration * 60);
+              setBreathCount(0);
+              setPhase('inhale');
+              setIsActive(true);
+            }
+          }}
+          size="lg"
+          style={{
+            background: isActive ? '#e11d48' : '#0891b2',
+            color: '#ffffff',
+          }}
+        >
+          {isActive ? (
+            <>
+              <Pause className="w-4 h-4 mr-2" />
+              Stop Session
+            </>
+          ) : (
+            <>
+              <Play className="w-4 h-4 mr-2" />
+              Start Biofeedback Breathing
+            </>
+          )}
+        </Button>
       </div>
 
-      {/* Tips */}
-      <Card className="border-slate-200">
-        <CardHeader>
-          <CardTitle>Meditation Tips</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-3 text-slate-700">
-            <div className="flex items-start gap-2">
-              <span className="text-blue-600 mt-1">•</span>
-              <span>Find a comfortable, quiet space where you won't be disturbed</span>
+      <div
+        className="ns-panel"
+        style={{
+          padding: '32px 20px',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: '24px',
+        }}
+      >
+        <div
+          style={{
+            position: 'relative',
+            height: '250px',
+            width: '250px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <motion.div
+            animate={{ width: getCircleSize(), height: getCircleSize() }}
+            transition={{
+              duration:
+                phase === 'inhale' ? inhaleTime : phase === 'exhale' ? exhaleTime : 0.4,
+              ease: 'easeInOut',
+            }}
+            style={{
+              backgroundColor: getPhaseColor(),
+              borderRadius: '50%',
+              opacity: 0.78,
+              boxShadow: `0 0 48px ${getPhaseColor()}55`,
+            }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              textAlign: 'center',
+            }}
+          >
+            <span style={{ fontSize: '1.5rem', fontWeight: 700, color: '#ffffff' }}>
+              {getPhaseText()}
+            </span>
+            {isActive && (
+              <span style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.85)', marginTop: '4px' }}>
+                {breathCount} cycles
+              </span>
+            )}
+          </div>
+        </div>
+
+        {isActive && (
+          <div style={{ width: '100%', maxWidth: '580px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', color: '#cbd5e1', fontVariantNumeric: 'tabular-nums' }}>
+              <Clock className="w-4 h-4" />
+              <span>{formatTime(timeRemaining)} remaining</span>
             </div>
-            <div className="flex items-start gap-2">
-              <span className="text-blue-600 mt-1">•</span>
-              <span>Sit upright with your back straight and shoulders relaxed</span>
-            </div>
-            <div className="flex items-start gap-2">
-              <span className="text-blue-600 mt-1">•</span>
-              <span>Focus on the sensation of breathing, not on breathing perfectly</span>
-            </div>
-            <div className="flex items-start gap-2">
-              <span className="text-blue-600 mt-1">•</span>
-              <span>If your mind wanders, gently bring attention back to your breath</span>
-            </div>
-            <div className="flex items-start gap-2">
-              <span className="text-blue-600 mt-1">•</span>
-              <span>Practice daily for best results - even 3 minutes helps!</span>
+
+            <div className="ns-kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+              <div className="ns-kpi-card" style={{ padding: '14px' }}>
+                <span className="ns-kpi-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Waves className="w-3.5 h-3.5 text-cyan-400" /> EEG Calm
+                </span>
+                <div className="ns-kpi-value" style={{ fontSize: '1.5rem', color: '#22d3ee' }}>
+                  {calmScore}%
+                </div>
+              </div>
+              <div className="ns-kpi-card" style={{ padding: '14px' }}>
+                <span className="ns-kpi-label">Alpha Band %</span>
+                <div className="ns-kpi-value" style={{ fontSize: '1.5rem', color: '#818cf8' }}>
+                  {alphaPct.toFixed(1)}%
+                </div>
+              </div>
+              <div className="ns-kpi-card" style={{ padding: '14px' }}>
+                <span className="ns-kpi-label">EEG Stress</span>
+                <div className="ns-kpi-value" style={{ fontSize: '1.5rem', color: '#fb7185' }}>
+                  {stressScore}%
+                </div>
+              </div>
             </div>
           </div>
-        </CardContent>
-      </Card>
+        )}
+      </div>
     </div>
   );
 }

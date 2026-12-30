@@ -1,70 +1,114 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import {
+  API_BASE_URL,
+  ClassroomSnapshot,
+  fetchClassroomSnapshot,
+  StateDistributionItem,
+  StudentNode,
+} from '../lib/api';
 
-// Define the shape of the data we expect from the API
-interface InsightsResponse {
-  primary_state: string;
-  probabilities: {
-    focus: number;
-    calm: number;
-    stress: number;
-    neutral: number;
-  };
-  ppg_metrics: {
-    bpm: number | null;
-    rmssd: number | null;
-  };
-}
-
-// This is the API endpoint we are connecting to
-const API_URL = 'http://127.0.0.1:8000/student/insights';
+const DEFAULT_DISTRIBUTION: StateDistributionItem[] = [
+  { name: 'Highly Focused', value: 35, count: 8, color: '#3b82f6' },
+  { name: 'Engaged', value: 32, count: 8, color: '#06b6d4' },
+  { name: 'Calm / Relaxed', value: 18, count: 4, color: '#8b5cf6' },
+  { name: 'Mind Wandering', value: 10, count: 3, color: '#f59e0b' },
+  { name: 'Stressed', value: 5, count: 1, color: '#ef4444' },
+];
 
 export function useRealTimeMonitorData() {
-  // We'll use our own "dummy" data as the starting point
   const [classFocus, setClassFocus] = useState(72);
-  const [classStress, setClassStress] = useState(38);
-  const [activeStudents, setActiveStudents] = useState(0); // Start at 0
+  const [classStress, setClassStress] = useState(24);
+  const [classEngagement, setClassEngagement] = useState(78);
+  const [activeStudents, setActiveStudents] = useState(0);
+  const [highStressStudents, setHighStressStudents] = useState(0);
+  const [stateDistribution, setStateDistribution] =
+    useState<StateDistributionItem[]>(DEFAULT_DISTRIBUTION);
+  const [studentNodes, setStudentNodes] = useState<StudentNode[]>([]);
+  const [criticalAlert, setCriticalAlert] = useState<
+    ClassroomSnapshot['critical_alert'] | null
+  >(null);
+  const [moduleLabel, setModuleLabel] = useState('Live Cohort');
+  const [sourceMode, setSourceMode] = useState('replay');
   const [error, setError] = useState<string | null>(null);
 
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   useEffect(() => {
-    // This function will fetch the data
-    const fetchData = async () => {
+    let cancelled = false;
+
+    const applySnapshot = (snap: ClassroomSnapshot) => {
+      if (cancelled) return;
+      setClassFocus(snap.avg_focus);
+      setClassStress(snap.avg_stress);
+      setClassEngagement(snap.avg_engagement);
+      setActiveStudents(snap.students_total);
+      setHighStressStudents(snap.students_high_stress);
+      if (snap.state_distribution?.length) {
+        setStateDistribution(snap.state_distribution);
+      }
+      if (snap.student_nodes?.length) {
+        setStudentNodes(snap.student_nodes);
+      }
+      setCriticalAlert(snap.critical_alert);
+      setModuleLabel(snap.module);
+      setSourceMode(snap.source_mode);
+      setError(null);
+    };
+
+    const fetchOnce = async () => {
       try {
-        const response = await fetch(API_URL);
-        if (!response.ok) {
-          throw new Error(`API Error: ${response.statusText}`);
+        const snap = await fetchClassroomSnapshot();
+        applySnapshot(snap);
+      } catch (e: any) {
+        if (!cancelled) {
+          setError(e?.message || 'Unable to connect to backend');
         }
-        
-        const data: InsightsResponse = await response.json();
-
-        // --- THIS IS THE "HACK" ---
-        // We set Focus and Stress from the REAL data
-        setClassFocus(data.probabilities.focus * 100);
-        setClassStress(data.probabilities.stress * 100);
-        
-        // We'll set active students to 1 (which is true)
-        setActiveStudents(1); 
-        
-        if (error) setError(null); // Clear error on success
-
-      } catch (e) {
-        if (e instanceof Error) {
-          setError(e.message);
-        }
-        // If it fails, just show 1 student and keep old data
-        setActiveStudents(1);
       }
     };
 
-    // Call it immediately when the component loads
-    fetchData();
+    fetchOnce();
 
-    // Set up an interval to poll the backend every 2.5 seconds
-    const interval = setInterval(fetchData, 2500);
+    let es: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      es = new EventSource(`${API_BASE_URL}/stream/insights?window_seconds=10`);
+      es.onmessage = (event) => {
+        if (cancelled) return;
+        try {
+          const parsed = JSON.parse(event.data);
+          if (parsed.classroom) {
+            applySnapshot(parsed.classroom);
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      };
+      es.onerror = () => {
+        if (!pollRef.current) {
+          pollRef.current = setInterval(fetchOnce, 2500);
+        }
+      };
+    } else {
+      pollRef.current = setInterval(fetchOnce, 2500);
+    }
 
-    // Clean up the interval when the component unmounts
-    return () => clearInterval(interval);
-  }, [error]); 
+    return () => {
+      cancelled = true;
+      if (es) es.close();
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, []);
 
-  // Return the live data for the component to use
-  return { classFocus, classStress, activeStudents, error };
+  return {
+    classFocus,
+    classStress,
+    classEngagement,
+    activeStudents,
+    highStressStudents,
+    stateDistribution,
+    studentNodes,
+    criticalAlert,
+    moduleLabel,
+    sourceMode,
+    error,
+  };
 }

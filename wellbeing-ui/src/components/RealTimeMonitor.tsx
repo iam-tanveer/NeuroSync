@@ -1,232 +1,251 @@
-import { useState, useEffect } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
-import { Badge } from './ui/badge';
-import { Progress } from './ui/progress';
 import { Brain, Activity, Users, Zap, AlertCircle, Loader2 } from 'lucide-react';
-import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
-import { useRealTimeMonitorData } from './useRealTimeMonitorData'; // <-- IMPORT OUR NEW HOOK
-import { Alert, AlertDescription } from './ui/alert';
+import {
+  PieChart,
+  Pie,
+  Cell,
+  ResponsiveContainer,
+  Legend,
+  Tooltip,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+} from 'recharts';
+import { StateDistributionItem, StudentNode } from '../lib/api';
 
-export function RealTimeMonitor() {
-  // --- This is the REAL DATA from our hook ---
-  const { classFocus, classStress, activeStudents, error } = useRealTimeMonitorData();
-  
-  // --- This is the MOCK DATA for Engagement ---
-  // We keep this one random, just as you suggested!
-  const [classEngagement, setClassEngagement] = useState(78);
-  
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setClassEngagement(prev => Math.max(50, Math.min(100, prev + (Math.random() - 0.5) * 7)));
-    }, 2500);
-    return () => clearInterval(interval);
-  }, []);
-  // --- END MOCK/REAL HYBRID ---
+interface RealTimeMonitorProps {
+  classFocus: number;
+  classStress: number;
+  classEngagement: number;
+  activeStudents: number;
+  highStressStudents: number;
+  stateDistribution: StateDistributionItem[];
+  studentNodes: StudentNode[];
+  moduleLabel: string;
+  sourceMode: string;
+  error: string | null;
+}
 
-
-  // --- This is all MOCK DATA, which is PERFECT for the demo ---
-  const stateDistribution = [
-    { name: 'Highly Focused', value: 35, color: '#3b82f6' },
-    { name: 'Engaged', value: 32, color: '#06b6d4' },
-    { name: 'Neutral', value: 18, color: '#8b5cf6' },
-    { name: 'Mind Wandering', value: 10, color: '#f59e0b' },
-    { name: 'Stressed', value: 5, color: '#ef4444' },
-  ];
-  // --- End Mock Data ---
-
-
-  const getFocusColor = (value: number) => {
-    if (value >= 75) return 'text-green-600';
-    if (value >= 60) return 'text-blue-600';
-    return 'text-amber-600';
-  };
-
-  const getStressColor = (value: number) => {
-    if (value >= 60) return 'text-red-600';
-    if (value >= 40) return 'text-amber-600';
-    return 'text-green-600';
-  };
-  
-  // Helper to show a loading/error/data state
-  const renderMetric = (value: number, colorClass: string) => {
-    if (error) return <span className="text-red-500">Error</span>;
+export function RealTimeMonitor({
+  classFocus,
+  classStress,
+  classEngagement,
+  activeStudents,
+  highStressStudents,
+  stateDistribution,
+  studentNodes,
+  moduleLabel,
+  sourceMode,
+  error,
+}: RealTimeMonitorProps) {
+  const renderMetric = (value: number, color: string) => {
+    if (error) return <span style={{ color: '#fda4af', fontSize: '1.1rem' }}>Offline</span>;
     if (activeStudents === 0) return <Loader2 className="w-6 h-6 animate-spin text-slate-400" />;
-    return <span className={colorClass}>{value.toFixed(1)}%</span>;
+    return <span style={{ color }}>{value.toFixed(1)}%</span>;
   };
 
   return (
-    <div className="space-y-4">
-      {/* Live Status Banner */}
-      <div className="flex items-center justify-between p-4 bg-gradient-to-r from-green-50 to-emerald-50 border border-green-200 rounded-lg">
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <div className="w-3 h-3 bg-green-500 rounded-full animate-pulse" />
-            <div className="absolute inset-0 w-3 h-3 bg-green-500 rounded-full animate-ping" />
-          </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Live Status Strip */}
+      <div
+        className="ns-panel"
+        style={{
+          padding: '14px 18px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '12px',
+          borderColor: 'rgba(16,185,129,0.28)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <span
+            style={{
+              width: '10px',
+              height: '10px',
+              borderRadius: '999px',
+              background: '#10b981',
+              boxShadow: '0 0 12px #10b981',
+            }}
+          />
           <div>
-            <div className="text-green-900">Live Session Active</div>
-            <div className="text-green-600">{activeStudents} student connected</div>
+            <div style={{ fontWeight: 600, color: '#f8fafc', fontSize: '0.95rem' }}>
+              Simulated Cohort Telemetry · {moduleLabel}
+            </div>
+            <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+              {activeStudents || 24} virtual students sampled from real Muse 2 EEG windows ·{' '}
+              {highStressStudents} high stress
+            </div>
           </div>
         </div>
-        <Badge variant="outline" className="bg-white border-green-600 text-green-700">
-          Real-Time Data
-        </Badge>
+        <span className="ns-pill ns-pill--live">
+          {sourceMode === 'live_lsl' ? 'Live LSL + Cohort' : 'Real-EEG Cohort Simulation'}
+        </span>
       </div>
 
-      {/* Connection Error Alert */}
       {error && (
-        <Alert variant="destructive">
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            <strong>Backend Connection Error:</strong> {error}. Is api_connected.py running?
-          </AlertDescription>
-        </Alert>
+        <div
+          className="ns-panel"
+          style={{
+            padding: '14px 18px',
+            borderColor: 'rgba(244,63,94,0.45)',
+            background: 'rgba(244,63,94,0.1)',
+            color: '#fecdd3',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            fontSize: '0.88rem',
+          }}
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>
+            <strong>Backend Connection Error:</strong> {error}. Make sure the FastAPI backend is running on port 8000.
+          </span>
+        </div>
       )}
 
-      {/* Real-Time Metrics Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Class Focus Meter (REAL) */}
-        <Card className="border-blue-200">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Brain className="w-5 h-5 text-blue-600" />
-                <CardTitle className="text-blue-900">Class Focus</CardTitle>
-              </div>
-              <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-3">
-              <div className="text-3xl font-bold">
-                {renderMetric(classFocus, getFocusColor(classFocus))}
-              </div>
-              <Progress value={classFocus} className="h-3" />
-              <div className="flex justify-between text-slate-600">
-                <span>Low</span>
-                <span>Medium</span>
-                <span>High</span>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      {/* 3 Core Cohort Cards */}
+      <div className="ns-kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+        <div className="ns-kpi-card">
+          <span className="ns-kpi-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Brain className="w-3.5 h-3.5 text-blue-400" /> Mean Cohort Focus
+          </span>
+          <div className="ns-kpi-value">{renderMetric(classFocus, '#60a5fa')}</div>
+          <div className="ns-progress-track">
+            <div className="ns-progress-fill" style={{ width: `${classFocus}%`, background: '#3b82f6' }} />
+          </div>
+        </div>
 
-        {/* Class Stress Level (REAL) */}
-        <Card className="border-amber-200">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Activity className="w-5 h-5 text-amber-600" />
-                <CardTitle className="text-amber-900">Stress Level</CardTitle>
-              </div>
-              <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-3">
-               <div className="text-3xl font-bold">
-                {renderMetric(classStress, getStressColor(classStress))}
-              </div>
-              <Progress value={classStress} className="h-3" />
-              <div className="flex justify-between text-slate-600">
-                <span>Low</span>
-                <span>Medium</span>
-                <span>High</span>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="ns-kpi-card">
+          <span className="ns-kpi-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Activity className="w-3.5 h-3.5 text-rose-400" /> Mean Cohort Stress
+          </span>
+          <div className="ns-kpi-value">{renderMetric(classStress, '#fb7185')}</div>
+          <div className="ns-progress-track">
+            <div className="ns-progress-fill" style={{ width: `${classStress}%`, background: '#f43f5e' }} />
+          </div>
+        </div>
 
-        {/* Class Engagement (RANDOM) */}
-        <Card className="border-green-200">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Zap className="w-5 h-5 text-green-600" />
-                <CardTitle className="text-green-900">Engagement</CardTitle>
-              </div>
-              <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-3">
-              <div className="text-3xl font-bold">
-                <span className={getFocusColor(classEngagement)}>{classEngagement.toFixed(1)}%</span>
-              </div>
-              <Progress value={classEngagement} className="h-3" />
-              <div className="flex justify-between text-slate-600">
-                <span>Low</span>
-                <span>Medium</span>
-                <span>High</span>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="ns-kpi-card">
+          <span className="ns-kpi-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Zap className="w-3.5 h-3.5 text-cyan-400" /> Mean Engagement
+          </span>
+          <div className="ns-kpi-value">{renderMetric(classEngagement, '#22d3ee')}</div>
+          <div className="ns-progress-track">
+            <div className="ns-progress-fill" style={{ width: `${classEngagement}%`, background: '#06b6d4' }} />
+          </div>
+        </div>
       </div>
 
-      {/* State Distribution (STAYS MOCKED) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Pie Chart */}
-        <Card className="border-purple-200">
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Users className="w-5 h-5 text-purple-600" />
-              <CardTitle className="text-purple-900">Student State Distribution</CardTitle>
+      {/* 24-Student Live EEG Node Grid */}
+      {studentNodes.length > 0 && (
+        <div className="ns-panel" style={{ padding: '20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <div style={{ fontWeight: 600, color: '#f8fafc' }}>
+                24-Student Cohort Matrix (Real-EEG Inference)
+              </div>
+              <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+                S-01 tracks the active stream; S-02..S-24 sample staggered 8s Muse 2 EEG windows
+              </div>
             </div>
-            <CardDescription>Real-time anonymous cognitive states</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={250}>
-              <PieChart>
-                <Pie
-                  data={stateDistribution}
-                  cx="50%"
-                  cy="50%"
-                  labelLine={false}
-                  label={({ name, value }) => `${value}%`}
-                  outerRadius={80}
-                  fill="#8884d8"
-                  dataKey="value"
-                >
-                  {stateDistribution.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip />
-                <Legend />
-              </PieChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
+            <div style={{ display: 'flex', gap: '8px', fontSize: '0.75rem' }}>
+              <span className="ns-pill ns-pill--replay">Focus</span>
+              <span className="ns-pill ns-pill--live">Calm</span>
+              <span className="ns-pill ns-pill--danger">Stress</span>
+            </div>
+          </div>
+          <div className="ns-cohort-grid">
+            {studentNodes.map((n) => (
+              <div
+                key={n.id}
+                className={`ns-student-node ns-student-node--${n.state}`}
+                title={`${n.label}: ${n.state} (Focus ${n.focus}%, Stress ${n.stress}%, Calm ${n.calm}%)`}
+              >
+                <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#cbd5e1' }}>
+                  {n.label}
+                </div>
+                <div style={{ fontSize: '0.72rem', textTransform: 'capitalize', color: '#f8fafc', marginTop: '2px' }}>
+                  {n.state}
+                </div>
+                <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
+                  {Math.round(Math.max(n.focus, n.stress, n.calm))}%
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
-        {/* Bar Chart */}
-        <Card className="border-purple-200">
-          <CardHeader>
-            <CardTitle className="text-purple-900">State Breakdown</CardTitle>
-            <CardDescription>Number of students in each state</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={250}>
-              <BarChart data={stateDistribution}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis 
-                  dataKey="name" 
-                  angle={-15} 
-                  textAnchor="end" 
-                  height={80}
-                  tick={{ fontSize: 12 }}
-                />
-                <YAxis />
-                <Tooltip />
-                <Bar dataKey="value" fill="#8b5cf6" name="Percentage">
-                  {stateDistribution.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
+      {/* Distribution Charts */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
+        <div className="ns-panel" style={{ padding: '20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, color: '#f8fafc', marginBottom: '2px' }}>
+            <Users className="w-4 h-4 text-sky-400" />
+            Cognitive State Distribution
+          </div>
+          <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginBottom: '12px' }}>
+            Aggregated across {activeStudents || 24} simulated nodes
+          </div>
+          <ResponsiveContainer width="100%" height={240}>
+            <PieChart>
+              <Pie
+                data={stateDistribution}
+                cx="50%"
+                cy="50%"
+                labelLine={false}
+                label={({ value }) => (value > 0 ? `${value}%` : '')}
+                outerRadius={78}
+                dataKey="value"
+                isAnimationActive={false}
+              >
+                {stateDistribution.map((entry, index) => (
+                  <Cell key={`cell-${index}`} fill={entry.color} />
+                ))}
+              </Pie>
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: '#0f172a',
+                  border: '1px solid rgba(148,163,184,0.25)',
+                  borderRadius: '10px',
+                  color: '#f8fafc',
+                }}
+              />
+              <Legend />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="ns-panel" style={{ padding: '20px' }}>
+          <div style={{ fontWeight: 600, color: '#f8fafc', marginBottom: '2px' }}>
+            State Share (%)
+          </div>
+          <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginBottom: '12px' }}>
+            Live proportion of cohort per cognitive state
+          </div>
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={stateDistribution}>
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+              <XAxis dataKey="name" angle={-15} textAnchor="end" height={64} />
+              <YAxis domain={[0, 100]} />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: '#0f172a',
+                  border: '1px solid rgba(148,163,184,0.25)',
+                  borderRadius: '10px',
+                  color: '#f8fafc',
+                }}
+              />
+              <Bar dataKey="value" name="Share %" radius={[6, 6, 0, 0]} isAnimationActive={false}>
+                {stateDistribution.map((entry, index) => (
+                  <Cell key={`bar-${index}`} fill={entry.color} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
       </div>
     </div>
   );

@@ -98,7 +98,6 @@ def main():
 
     try:
         load_and_analyze(filename)
-        breakpoint()
     except FileNotFoundError:
         print(f"\nError: File not found: {filename}\n")
         sys.exit(1)

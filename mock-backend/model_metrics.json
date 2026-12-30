@@ -1,0 +1,179 @@
+{
+  "trained_at_utc": "2026-11-17T09:38:23.661305+00:00",
+  "chosen_model": "LogisticRegression",
+  "classes": [
+    "calm",
+    "focus",
+    "stress"
+  ],
+  "n_features": 35,
+  "feature_names": [
+    "TP9_delta_log",
+    "TP9_theta_log",
+    "TP9_alpha_log",
+    "TP9_beta_log",
+    "TP9_gamma_log",
+    "TP9_delta_rel",
+    "TP9_theta_rel",
+    "TP9_alpha_rel",
+    "TP9_beta_rel",
+    "TP9_gamma_rel",
+    "AF7_delta_log",
+    "AF7_theta_log",
+    "AF7_alpha_log",
+    "AF7_beta_log",
+    "AF7_gamma_log",
+    "AF7_delta_rel",
+    "AF7_theta_rel",
+    "AF7_alpha_rel",
+    "AF7_beta_rel",
+    "AF7_gamma_rel",
+    "AF8_delta_log",
+    "AF8_theta_log",
+    "AF8_alpha_log",
+    "AF8_beta_log",
+    "AF8_gamma_log",
+    "AF8_delta_rel",
+    "AF8_theta_rel",
+    "AF8_alpha_rel",
+    "AF8_beta_rel",
+    "AF8_gamma_rel",
+    "engagement_index",
+    "alpha_theta_ratio",
+    "stress_ratio",
+    "frontal_alpha_asymmetry",
+    "frontal_beta_theta_ratio"
+  ],
+  "total_epochs": 171,
+  "sessions": [
+    {
+      "category": "calm",
+      "filename": "session_calm.npz",
+      "duration_sec": 60.0,
+      "epochs": 57,
+      "clean_epochs": 36
+    },
+    {
+      "category": "focus",
+      "filename": "session_focused.npz",
+      "duration_sec": 60.0,
+      "epochs": 57,
+      "clean_epochs": 47
+    },
+    {
+      "category": "stress",
+      "filename": "session_stressed.npz",
+      "duration_sec": 60.0,
+      "epochs": 57,
+      "clean_epochs": 35
+    }
+  ],
+  "evaluation": {
+    "method": "4-fold purged blocked temporal CV (2s boundary purge to prevent window overlap leakage)",
+    "chosen_model_cv_accuracy": 0.8194,
+    "chosen_model_cv_std": 0.0311,
+    "holdout_temporal_accuracy": 0.5952,
+    "confusion_matrix": [
+      [
+        40,
+        4,
+        4
+      ],
+      [
+        3,
+        40,
+        5
+      ],
+      [
+        5,
+        5,
+        38
+      ]
+    ],
+    "benchmarks": {
+      "RandomForestClassifier": {
+        "cv_accuracy_mean": 0.75,
+        "cv_accuracy_std": 0.0833,
+        "fold_accuracies": [
+          0.7778,
+          0.8333,
+          0.7778,
+          0.6111
+        ]
+      },
+      "LogisticRegression": {
+        "cv_accuracy_mean": 0.8194,
+        "cv_accuracy_std": 0.0311,
+        "fold_accuracies": [
+          0.8611,
+          0.8056,
+          0.7778,
+          0.8333
+        ]
+      },
+      "SVC_RBF": {
+        "cv_accuracy_mean": 0.7222,
+        "cv_accuracy_std": 0.0589,
+        "fold_accuracies": [
+          0.7778,
+          0.7778,
+          0.6944,
+          0.6389
+        ]
+      },
+      "GradientBoostingClassifier": {
+        "cv_accuracy_mean": 0.7569,
+        "cv_accuracy_std": 0.0718,
+        "fold_accuracies": [
+          0.7778,
+          0.8333,
+          0.7778,
+          0.6389
+        ]
+      }
+    },
+    "dataset_note": "Evaluated on 3 single-subject 60s Muse 2 recordings (180s total). Cross-subject generalization requires multi-participant training data."
+  },
+  "top_features": [
+    {
+      "feature": "AF8_theta_log",
+      "importance": 0.106
+    },
+    {
+      "feature": "TP9_gamma_log",
+      "importance": 0.1048
+    },
+    {
+      "feature": "engagement_index",
+      "importance": 0.0795
+    },
+    {
+      "feature": "TP9_gamma_rel",
+      "importance": 0.0734
+    },
+    {
+      "feature": "frontal_beta_theta_ratio",
+      "importance": 0.0702
+    },
+    {
+      "feature": "stress_ratio",
+      "importance": 0.0641
+    },
+    {
+      "feature": "AF8_theta_rel",
+      "importance": 0.0454
+    },
+    {
+      "feature": "AF7_beta_log",
+      "importance": 0.0427
+    },
+    {
+      "feature": "AF8_alpha_log",
+      "importance": 0.0418
+    },
+    {
+      "feature": "AF7_delta_rel",
+      "importance": 0.0289
+    }
+  ]
+}

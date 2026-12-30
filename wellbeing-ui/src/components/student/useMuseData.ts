@@ -1,139 +1,167 @@
 import { useState, useEffect, useRef } from 'react';
-import { toast } from 'sonner';
+import {
+  API_BASE_URL,
+  InsightsResponse,
+  StreamStatus,
+  WaveformPoint,
+} from '../../lib/api';
 
-// This is the "contract" for the data we expect from your Python backend
-interface ApiData {
-  primary_state: 'focus' | 'calm' | 'stress' | 'neutral';
+export interface MuseDataState {
+  focusScore: number;
+  stressScore: number;
+  calmScore: number;
+  primaryState: string;
   probabilities: {
     focus: number;
     calm: number;
     stress: number;
     neutral: number;
   };
-  ppg_metrics: {
-    bpm: number | null;
-    rmssd: number | null;
-  };
-}
-
-// This is the clean data our hook will provide to the UI
-export interface MuseDataState {
-  focusScore: number;
-  stressScore: number;
-  primaryState: string;
   bpm: number | null;
+  bandPowers: Record<string, number>;
+  relativeBandPowers: Record<string, number>;
+  cognitiveIndices: {
+    engagement_index: number;
+    alpha_theta_ratio: number;
+    stress_ratio: number;
+    frontal_alpha_asymmetry: number;
+  };
+  signalQuality: 'good' | 'fair' | 'poor';
+  waveformPreview: WaveformPoint[];
+  streamStatus: StreamStatus | null;
   sessionDuration: number;
   isLoading: boolean;
   error: string | null;
 }
 
-// The URL of your Python backend
-const API_URL = 'http://127.0.0.1:8000/student/insights?window_seconds=10';
+const DEFAULT_STATE: MuseDataState = {
+  focusScore: 0,
+  stressScore: 0,
+  calmScore: 0,
+  primaryState: 'neutral',
+  probabilities: { focus: 0, calm: 0, stress: 0, neutral: 1 },
+  bpm: null,
+  bandPowers: { delta: 0, theta: 0, alpha: 0, beta: 0, gamma: 0 },
+  relativeBandPowers: { delta: 20, theta: 20, alpha: 20, beta: 20, gamma: 20 },
+  cognitiveIndices: {
+    engagement_index: 0,
+    alpha_theta_ratio: 0,
+    stress_ratio: 0,
+    frontal_alpha_asymmetry: 0,
+  },
+  signalQuality: 'good',
+  waveformPreview: [],
+  streamStatus: null,
+  sessionDuration: 0,
+  isLoading: false,
+  error: null,
+};
 
-/**
- * This is a custom React hook that polls the backend for live Muse data.
- * @param isSessionActive - The hook will only fetch data if this is true.
- */
-export function useMuseData(isSessionActive: boolean): MuseDataState {
-  const [data, setData] = useState<MuseDataState>({
-    focusScore: 0,
-    stressScore: 0,
-    primaryState: 'neutral',
-    bpm: null,
-    sessionDuration: 0,
+function mapInsightsToState(
+  json: InsightsResponse,
+  prevDuration: number
+): MuseDataState {
+  return {
+    focusScore: Math.round((json.probabilities.focus ?? 0) * 100),
+    stressScore: Math.round((json.probabilities.stress ?? 0) * 100),
+    calmScore: Math.round((json.probabilities.calm ?? 0) * 100),
+    primaryState: json.primary_state,
+    probabilities: json.probabilities,
+    bpm: json.ppg_metrics?.bpm ?? null,
+    bandPowers: json.band_powers ?? DEFAULT_STATE.bandPowers,
+    relativeBandPowers:
+      json.relative_band_powers ?? DEFAULT_STATE.relativeBandPowers,
+    cognitiveIndices: json.cognitive_indices ?? DEFAULT_STATE.cognitiveIndices,
+    signalQuality: json.signal_quality ?? 'good',
+    waveformPreview: json.waveform_preview ?? [],
+    streamStatus: json.stream_status ?? null,
+    sessionDuration: prevDuration,
     isLoading: false,
     error: null,
-  });
+  };
+}
 
-  // Use a ref for the interval ID to safely clear it
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
-  const sessionTimerRef = useRef<NodeJS.Timeout | null>(null);
+export function useMuseData(isSessionActive: boolean): MuseDataState {
+  const [data, setData] = useState<MuseDataState>(DEFAULT_STATE);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
-    // This function fetches the data from your Python API
-    const fetchData = async () => {
-      setData(prev => ({ ...prev, isLoading: true }));
-      try {
-        const response = await fetch(API_URL);
-        if (!response.ok) {
-          throw new Error(`Backend error: ${response.statusText}`);
-        }
-        
-        const json: ApiData = await response.json();
-
-        // Convert the raw probabilities into the 0-100 scores
-        // our UI components expect.
-        const focus = Math.round(json.probabilities.focus * 100);
-        const stress = Math.round(json.probabilities.stress * 100);
-
-        setData(prev => ({
-          ...prev,
-          focusScore: focus,
-          stressScore: stress,
-          primaryState: json.primary_state,
-          bpm: json.ppg_metrics.bpm,
-          isLoading: false,
-          error: null,
-        }));
-        
-      } catch (e: any) {
-        console.error("Failed to fetch Muse data:", e);
-        setData(prev => ({ ...prev, isLoading: false, error: e.message }));
-        
-        // Show a toast notification to the user
-        toast.error('Connection Error', {
-          description: 'Could not connect to the Muse backend. Is it running?'
-        });
-        
-        // Stop polling on error
-        if (intervalRef.current) {
-          clearInterval(intervalRef.current);
-          intervalRef.current = null;
-        }
-      }
-    };
-
-    if (isSessionActive) {
-      // --- Start Fetching ---
-      // Fetch immediately on start
-      fetchData();
-      
-      // Then, poll every 3 seconds for new data
-      intervalRef.current = setInterval(fetchData, 3000);
-
-      // --- Start Session Timer ---
-      sessionTimerRef.current = setInterval(() => {
-        setData(prev => ({ ...prev, sessionDuration: prev.sessionDuration + 1 }));
-      }, 1000);
-      
-    } else {
-      // --- Stop Fetching ---
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-      if (sessionTimerRef.current) {
-        clearInterval(sessionTimerRef.current);
-        sessionTimerRef.current = null;
-      }
-      // Reset to default state when session ends
-      setData({
-        focusScore: 0,
-        stressScore: 0,
-        primaryState: 'neutral',
-        bpm: null,
-        sessionDuration: 0,
-        isLoading: false,
-        error: null,
-      });
+    if (!isSessionActive) {
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (pollRef.current) clearInterval(pollRef.current);
+      if (eventSourceRef.current) eventSourceRef.current.close();
+      timerRef.current = null;
+      pollRef.current = null;
+      eventSourceRef.current = null;
+      setData(DEFAULT_STATE);
+      return;
     }
 
-    // Cleanup function to clear intervals when the component unmounts
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-      if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
+    let cancelled = false;
+    setData((prev) => ({ ...prev, isLoading: true, error: null }));
+
+    const fetchOnce = async () => {
+      try {
+        const res = await fetch(
+          `${API_BASE_URL}/student/insights?window_seconds=10`
+        );
+        if (!res.ok) throw new Error(`Backend error: ${res.statusText}`);
+        const json: InsightsResponse = await res.json();
+        if (!cancelled) {
+          setData((prev) => mapInsightsToState(json, prev.sessionDuration));
+        }
+      } catch (e: any) {
+        if (!cancelled) {
+          setData((prev) => ({
+            ...prev,
+            isLoading: false,
+            error: e?.message || 'Unable to reach NeuroSync backend',
+          }));
+        }
+      }
     };
-  }, [isSessionActive]); // This effect re-runs whenever isSessionActive changes
+
+    // Fetch immediately for zero startup delay, then subscribe to SSE stream
+    fetchOnce();
+
+    if (typeof EventSource !== 'undefined') {
+      const es = new EventSource(
+        `${API_BASE_URL}/stream/insights?window_seconds=10`
+      );
+      eventSourceRef.current = es;
+      es.onmessage = (event) => {
+        if (cancelled) return;
+        try {
+          const parsed = JSON.parse(event.data);
+          const student: InsightsResponse = parsed.student || parsed;
+          setData((prev) => mapInsightsToState(student, prev.sessionDuration));
+        } catch {
+          // ignore malformed event frames
+        }
+      };
+      es.onerror = () => {
+        // Fallback polling keeps working if SSE temporarily drops
+        if (!pollRef.current) {
+          pollRef.current = setInterval(fetchOnce, 2500);
+        }
+      };
+    } else {
+      pollRef.current = setInterval(fetchOnce, 2000);
+    }
+
+    timerRef.current = setInterval(() => {
+      setData((prev) => ({ ...prev, sessionDuration: prev.sessionDuration + 1 }));
+    }, 1000);
+
+    return () => {
+      cancelled = true;
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (pollRef.current) clearInterval(pollRef.current);
+      if (eventSourceRef.current) eventSourceRef.current.close();
+    };
+  }, [isSessionActive]);
 
   return data;
 }

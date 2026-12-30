@@ -1,113 +1,209 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
-import { Brain, Users, User } from 'lucide-react';
+import { Brain, Users, User, Activity, Cpu, Radio, ArrowRight } from 'lucide-react';
+import { API_BASE_URL } from '../lib/api';
 
 interface RoleSelectionProps {
   onSelectRole: (role: 'instructor' | 'student') => void;
 }
 
 export function RoleSelection({ onSelectRole }: RoleSelectionProps) {
+  const [backendStatus, setBackendStatus] = useState<{
+    checking: boolean;
+    ok: boolean;
+    mode?: string;
+    modelType?: string;
+  }>({ checking: true, ok: false });
+
+  useEffect(() => {
+    let active = true;
+    const checkHealth = (attempt: number) => {
+      fetch(`${API_BASE_URL}/health`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!active) return;
+          if (data?.status === 'ok') {
+            setBackendStatus({
+              checking: false,
+              ok: true,
+              mode: data.mode,
+              modelType: data.model_type,
+            });
+          } else if (attempt < 2) {
+            setTimeout(() => checkHealth(attempt + 1), 2000);
+          } else {
+            setBackendStatus({ checking: false, ok: false });
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          if (attempt < 2) {
+            setTimeout(() => checkHealth(attempt + 1), 2000);
+          } else {
+            setBackendStatus({ checking: false, ok: false });
+          }
+        });
+    };
+    checkHealth(0);
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-purple-50 to-pink-50 flex items-center justify-center p-6">
-      <div className="max-w-5xl w-full space-y-8">
-        {/* Header */}
-        <div className="text-center space-y-4">
-          <div className="flex items-center justify-center">
-            <div className="w-16 h-16 bg-gradient-to-br from-blue-600 to-purple-600 rounded-2xl flex items-center justify-center">
-              <Brain className="w-10 h-10 text-white" />
-            </div>
+    <div className="ns-canvas ns-hero-wrap">
+      <div className="ns-hero-inner">
+        <div style={{ textAlign: 'center' }}>
+          <div className="ns-brand-mark">
+            <Brain className="w-7 h-7 text-white" />
           </div>
-          <div>
-            <h1 className="text-slate-900">Cognitive Workload Monitor</h1>
-            <p className="text-slate-600">Select your role to continue</p>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              gap: '10px',
+              flexWrap: 'wrap',
+              marginTop: '18px',
+            }}
+          >
+            <span className="ns-pill">Muse 2 BCI · 4-Channel EEG DSP + ML</span>
+            {backendStatus.ok ? (
+              <span className="ns-pill ns-pill--live">
+                {backendStatus.mode === 'live_lsl' ? (
+                  <Radio className="w-3.5 h-3.5" />
+                ) : (
+                  <Cpu className="w-3.5 h-3.5" />
+                )}
+                {backendStatus.mode === 'live_lsl'
+                  ? 'Live LSL Connected'
+                  : `Replay Active · ${backendStatus.modelType || 'ML Ready'}`}
+              </span>
+            ) : backendStatus.checking ? (
+              <span className="ns-pill ns-pill--replay">
+                <Activity className="w-3.5 h-3.5" />
+                Connecting to EEG Engine...
+              </span>
+            ) : (
+              <span className="ns-pill ns-pill--warn">
+                <Activity className="w-3.5 h-3.5" />
+                EEG Backend Offline
+              </span>
+            )}
           </div>
+
+          <h1 className="ns-hero-title">NeuroSync</h1>
+          <p className="ns-hero-subtitle">
+            Real-time EEG cognitive workload, focus, and stress telemetry powered by Welch PSD
+            spectral analysis and Muse 2 recordings—built to run live or hardware-free.
+          </p>
         </div>
 
-        {/* Role Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Instructor Card */}
-          <Card 
-            className="border-2 border-blue-200 hover:border-blue-400 transition-all cursor-pointer hover:shadow-xl group"
+        <div className="ns-role-grid">
+          <div
+            className="ns-role-card"
             onClick={() => onSelectRole('instructor')}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => e.key === 'Enter' && onSelectRole('instructor')}
           >
-            <CardHeader className="text-center pb-4">
-              <div className="flex justify-center mb-4">
-                <div className="w-20 h-20 bg-gradient-to-br from-blue-500 to-blue-700 rounded-2xl flex items-center justify-center group-hover:scale-110 transition-transform">
-                  <Users className="w-12 h-12 text-white" />
-                </div>
+            <div>
+              <div className="ns-role-icon ns-role-icon--instructor">
+                <Users className="w-6 h-6" />
               </div>
-              <CardTitle className="text-blue-900">Instructor Dashboard</CardTitle>
-              <CardDescription>Monitor and analyze student performance</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2 text-slate-700">
-                <div className="flex items-start gap-2">
-                  <span className="text-blue-600 mt-1">✓</span>
-                  <span>Real-time class monitoring</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-blue-600 mt-1">✓</span>
-                  <span>Lecture timeline analysis</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-blue-600 mt-1">✓</span>
-                  <span>Teaching strategy recommendations</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-blue-600 mt-1">✓</span>
-                  <span>Anonymous aggregated insights</span>
-                </div>
-              </div>
-              <Button className="w-full bg-blue-600 hover:bg-blue-700" size="lg">
-                Continue as Instructor
-              </Button>
-            </CardContent>
-          </Card>
+              <h2 style={{ fontSize: '1.3rem', fontWeight: 600, color: '#f8fafc', marginBottom: '6px' }}>
+                Instructor Command Center
+              </h2>
+              <p style={{ fontSize: '0.9rem', color: '#94a3b8', marginBottom: '18px' }}>
+                Real-time cohort EEG telemetry, live timeline & model diagnostics
+              </p>
+              <ul className="ns-feature-list">
+                <li>
+                  <span style={{ color: '#38bdf8' }}>•</span>
+                  <span>24-student cohort matrix sampled from real Muse 2 EEG</span>
+                </li>
+                <li>
+                  <span style={{ color: '#38bdf8' }}>•</span>
+                  <span>Live focus, stress, and engagement timeline tracking</span>
+                </li>
+                <li>
+                  <span style={{ color: '#38bdf8' }}>•</span>
+                  <span>Rule-based teaching alerts triggered by cohort load</span>
+                </li>
+                <li>
+                  <span style={{ color: '#38bdf8' }}>•</span>
+                  <span>Model & DSP lab with blocked-CV benchmarks & confusion matrix</span>
+                </li>
+              </ul>
+            </div>
+            <Button
+              style={{
+                width: '100%',
+                background: 'linear-gradient(135deg, #2563eb, #0284c7)',
+                color: '#ffffff',
+                border: 'none',
+              }}
+              size="lg"
+            >
+              Open Instructor View
+              <ArrowRight className="w-4 h-4 ml-2" />
+            </Button>
+          </div>
 
-          {/* Student Card */}
-          <Card 
-            className="border-2 border-purple-200 hover:border-purple-400 transition-all cursor-pointer hover:shadow-xl group"
+          <div
+            className="ns-role-card ns-role-card--student"
             onClick={() => onSelectRole('student')}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => e.key === 'Enter' && onSelectRole('student')}
           >
-            <CardHeader className="text-center pb-4">
-              <div className="flex justify-center mb-4">
-                <div className="w-20 h-20 bg-gradient-to-br from-purple-500 to-purple-700 rounded-2xl flex items-center justify-center group-hover:scale-110 transition-transform">
-                  <User className="w-12 h-12 text-white" />
-                </div>
+            <div>
+              <div className="ns-role-icon ns-role-icon--student">
+                <User className="w-6 h-6" />
               </div>
-              <CardTitle className="text-purple-900">Student Dashboard</CardTitle>
-              <CardDescription>Track and improve your focus</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2 text-slate-700">
-                <div className="flex items-start gap-2">
-                  <span className="text-purple-600 mt-1">✓</span>
-                  <span>Personal focus tracking</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-purple-600 mt-1">✓</span>
-                  <span>Audio feedback & tips</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-purple-600 mt-1">✓</span>
-                  <span>Focus training exercises</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-purple-600 mt-1">✓</span>
-                  <span>Guided meditation sessions</span>
-                </div>
-              </div>
-              <Button className="w-full bg-purple-600 hover:bg-purple-700" size="lg">
-                Continue as Student
-              </Button>
-            </CardContent>
-          </Card>
+              <h2 style={{ fontSize: '1.3rem', fontWeight: 600, color: '#f8fafc', marginBottom: '6px' }}>
+                Student Focus Studio
+              </h2>
+              <p style={{ fontSize: '0.9rem', color: '#94a3b8', marginBottom: '18px' }}>
+                Live 4-channel waveforms, spectral bands & neurofeedback training
+              </p>
+              <ul className="ns-feature-list">
+                <li>
+                  <span style={{ color: '#a78bfa' }}>•</span>
+                  <span>Live 1–45 Hz filtered EEG waveforms (TP9, AF7, AF8, TP10)</span>
+                </li>
+                <li>
+                  <span style={{ color: '#a78bfa' }}>•</span>
+                  <span>Welch PSD band power distribution (δ, θ, α, β, γ)</span>
+                </li>
+                <li>
+                  <span style={{ color: '#a78bfa' }}>•</span>
+                  <span>SQLite-persisted session history & custom .npz/.csv upload</span>
+                </li>
+                <li>
+                  <span style={{ color: '#a78bfa' }}>•</span>
+                  <span>EEG-coupled Focus Trainer & Guided Breathing Biofeedback</span>
+                </li>
+              </ul>
+            </div>
+            <Button
+              style={{
+                width: '100%',
+                background: 'linear-gradient(135deg, #7c3aed, #4f46e5)',
+                color: '#ffffff',
+                border: 'none',
+              }}
+              size="lg"
+            >
+              Open Student View
+              <ArrowRight className="w-4 h-4 ml-2" />
+            </Button>
+          </div>
         </div>
 
-        {/* Footer */}
-        <div className="text-center text-slate-500">
-          <p>Privacy-first cognitive monitoring with MUSE 2</p>
-        </div>
+        <p style={{ textAlign: 'center', marginTop: '28px', fontSize: '0.8rem', color: '#64748b' }}>
+          Privacy-first local signal processing · Muse 2 EEG (256 Hz) · NatHacks Project
+        </p>
       </div>
     </div>
   );
