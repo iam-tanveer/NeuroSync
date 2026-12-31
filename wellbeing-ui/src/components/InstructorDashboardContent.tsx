@@ -1,111 +1,137 @@
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
-import { Button } from './ui/button';
+import { lazy, Suspense, useState } from 'react';
+import { Activity, Clock, Cpu } from 'lucide-react';
+import { AppShell, type AppNavItem } from './AppShell';
 import { RealTimeMonitor } from './RealTimeMonitor';
-import { LectureTimeline } from './LectureTimeline';
 import { MetricCards } from './MetricCards';
 import { InstructorAdvice } from './InstructorAdvice';
-import { DemoControlBar } from './DemoControlBar';
-import { ModelLabPanel } from './ModelLabPanel';
 import { useRealTimeMonitorData } from './useRealTimeMonitorData';
-import { Brain, LogOut } from 'lucide-react';
+import type { ThemeMode } from '../lib/theme';
+
+const LectureTimeline = lazy(() =>
+  import('./LectureTimeline').then((m) => ({ default: m.LectureTimeline }))
+);
+
+const ModelLabPanel = lazy(() =>
+  import('./ModelLabPanel').then((m) => ({ default: m.ModelLabPanel }))
+);
 
 interface InstructorDashboardContentProps {
+  themeMode: ThemeMode;
+  onToggleTheme: () => void;
   onLogout?: () => void;
+  onSwitchRole?: (role: 'instructor' | 'student') => void;
 }
 
-export function InstructorDashboardContent({ onLogout }: InstructorDashboardContentProps) {
+type InstructorView = 'cohort' | 'timeline' | 'lab';
+
+const VIEW_META: Record<InstructorView, { title: string; subtitle: string }> = {
+  cohort: {
+    title: 'Live Cohort',
+    subtitle: '24-student real-EEG classroom matrix & live probability inspector',
+  },
+  timeline: {
+    title: 'Cohort Timeline',
+    subtitle: 'Rolling lecture focus, stress & engagement checkpoints',
+  },
+  lab: {
+    title: 'Model & DSP Lab',
+    subtitle: '4-fold purged blocked-CV benchmarks, confusion matrix & signal chain',
+  },
+};
+
+function PanelSkeleton() {
+  return (
+    <div className="ns-stack" role="status" aria-live="polite">
+      <span className="sr-only">Loading panel...</span>
+      <div className="ns-skeleton" style={{ height: '92px' }} />
+      <div className="ns-skeleton" style={{ height: '360px' }} />
+    </div>
+  );
+}
+
+export function InstructorDashboardContent({
+  themeMode,
+  onToggleTheme,
+  onLogout,
+  onSwitchRole,
+}: InstructorDashboardContentProps) {
+  const [activeView, setActiveView] = useState<InstructorView>('cohort');
   const monitor = useRealTimeMonitorData();
   const isLiveConnected = !monitor.error && monitor.activeStudents > 0;
+  const primaryPredictedState = monitor.studentNodes[0]?.state;
+
+  const navItems: AppNavItem[] = [
+    {
+      id: 'cohort',
+      label: 'Live Cohort',
+      icon: <Activity size={16} aria-hidden="true" />,
+      badge: isLiveConnected ? `${monitor.activeStudents}` : undefined,
+    },
+    {
+      id: 'timeline',
+      label: 'Cohort Timeline',
+      icon: <Clock size={16} aria-hidden="true" />,
+    },
+    {
+      id: 'lab',
+      label: 'Model & DSP Lab',
+      icon: <Cpu size={16} aria-hidden="true" />,
+    },
+  ];
+
+  const meta = VIEW_META[activeView];
 
   return (
-    <div className="ns-canvas">
-      <div className="ns-container" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-        {/* Header */}
-        <div className="ns-topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <div
-              style={{
-                width: '44px',
-                height: '44px',
-                borderRadius: '12px',
-                background: 'linear-gradient(135deg, #2563eb, #06b6d4)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Brain className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#f8fafc', margin: 0 }}>
-                NeuroSync · Instructor Command Center
-              </h1>
-              <p style={{ fontSize: '0.85rem', color: '#94a3b8', margin: 0 }}>
-                24-student real-EEG cohort simulation, live timeline & ML evaluation lab
-              </p>
-            </div>
-          </div>
+    <AppShell
+      role="instructor"
+      navItems={navItems}
+      activeNav={activeView}
+      onSelectNav={(id) => setActiveView(id as InstructorView)}
+      viewTitle={meta.title}
+      viewSubtitle={activeView === 'cohort' ? `${monitor.moduleLabel} · ${meta.subtitle}` : meta.subtitle}
+      predictedState={primaryPredictedState}
+      themeMode={themeMode}
+      onToggleTheme={onToggleTheme}
+      onSwitchRole={onSwitchRole}
+      onLogout={onLogout}
+    >
+      {activeView === 'cohort' && (
+        <>
+          <MetricCards
+            liveFocus={monitor.classFocus}
+            liveStress={monitor.classStress}
+            liveEngagement={monitor.classEngagement}
+            highStressStudents={monitor.highStressStudents}
+            studentsTotal={monitor.activeStudents || 24}
+            isLiveConnected={isLiveConnected}
+            error={monitor.error}
+          />
 
-          {onLogout && (
-            <Button
-              variant="outline"
-              onClick={onLogout}
-              style={{
-                background: 'rgba(15,23,42,0.75)',
-                color: '#e2e8f0',
-                borderColor: 'rgba(148,163,184,0.24)',
-              }}
-            >
-              <LogOut className="w-4 h-4 mr-2" />
-              Switch Role
-            </Button>
-          )}
-        </div>
+          <InstructorAdvice criticalAlert={monitor.criticalAlert} />
 
-        <DemoControlBar />
+          <RealTimeMonitor
+            activeStudents={monitor.activeStudents}
+            highStressStudents={monitor.highStressStudents}
+            stateDistribution={monitor.stateDistribution}
+            studentNodes={monitor.studentNodes}
+            moduleLabel={monitor.moduleLabel}
+            sourceMode={monitor.sourceMode}
+            error={monitor.error}
+          />
+        </>
+      )}
 
-        <InstructorAdvice criticalAlert={monitor.criticalAlert} />
+      {activeView === 'timeline' && (
+        <Suspense fallback={<PanelSkeleton />}>
+          <LectureTimeline />
+        </Suspense>
+      )}
 
-        <MetricCards
-          liveFocus={monitor.classFocus}
-          liveStress={monitor.classStress}
-          liveEngagement={monitor.classEngagement}
-          highStressStudents={monitor.highStressStudents}
-          studentsTotal={monitor.activeStudents || 24}
-          isLiveConnected={isLiveConnected}
-        />
-
-        <Tabs defaultValue="realtime" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <TabsList className="ns-tabs-list" style={{ height: 'auto' }}>
-            <TabsTrigger value="realtime" className="ns-tab-btn">Live Cohort</TabsTrigger>
-            <TabsTrigger value="timeline" className="ns-tab-btn">Cohort Timeline</TabsTrigger>
-            <TabsTrigger value="lab" className="ns-tab-btn">Model & DSP Lab</TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="realtime">
-            <RealTimeMonitor
-              classFocus={monitor.classFocus}
-              classStress={monitor.classStress}
-              classEngagement={monitor.classEngagement}
-              activeStudents={monitor.activeStudents}
-              highStressStudents={monitor.highStressStudents}
-              stateDistribution={monitor.stateDistribution}
-              studentNodes={monitor.studentNodes}
-              moduleLabel={monitor.moduleLabel}
-              sourceMode={monitor.sourceMode}
-              error={monitor.error}
-            />
-          </TabsContent>
-
-          <TabsContent value="timeline">
-            <LectureTimeline />
-          </TabsContent>
-
-          <TabsContent value="lab">
-            <ModelLabPanel />
-          </TabsContent>
-        </Tabs>
-      </div>
-    </div>
+      {activeView === 'lab' && (
+        <Suspense fallback={<PanelSkeleton />}>
+          <ModelLabPanel />
+        </Suspense>
+      )}
+    </AppShell>
   );
 }

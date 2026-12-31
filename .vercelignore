@@ -15,6 +15,7 @@ pipeline.py
 tests
 docs
 AGENTS.md
+DESIGN.md
 start_demo.bat
 start_demo.ps1
 *.db

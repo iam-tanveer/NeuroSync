@@ -1,21 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
-import { Button } from './ui/button';
-import {
-  Radio,
-  Cpu,
-  Upload,
-  Pause,
-  Play,
-  WifiOff,
-  CheckCircle2,
-} from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Pause, Play, Upload } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  configureStream,
-  fetchStreamStatus,
-  StreamStatus,
-  uploadEegFile,
-} from '../lib/api';
+import { configureStream, StreamStatus, uploadEegFile } from '../lib/api';
+import { formatScenarioLabel } from '../lib/theme';
 
 const SCENARIOS = [
   { id: 'lecture_arc', label: 'Lecture Arc' },
@@ -24,39 +11,31 @@ const SCENARIOS = [
   { id: 'stress', label: 'Stress' },
 ];
 
+interface DemoControlBarProps {
+  status: StreamStatus | null;
+  offline: boolean;
+  onStatusChange: (next: StreamStatus) => void;
+}
+
 export function DemoControlBar({
-  predictedState,
-}: {
-  predictedState?: string;
-}) {
-  const [status, setStatus] = useState<StreamStatus | null>(null);
-  const [offline, setOffline] = useState(false);
+  status,
+  offline,
+  onStatusChange,
+}: DemoControlBarProps) {
   const [uploading, setUploading] = useState(false);
+  const [updatingScenario, setUpdatingScenario] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const refreshStatus = async () => {
-    try {
-      const s = await fetchStreamStatus();
-      setStatus(s);
-      setOffline(false);
-    } catch {
-      setOffline(true);
-    }
-  };
-
-  useEffect(() => {
-    refreshStatus();
-    const id = setInterval(refreshStatus, 2500);
-    return () => clearInterval(id);
-  }, []);
-
   const handleScenario = async (scenario: string) => {
+    setUpdatingScenario(scenario);
     try {
       const updated = await configureStream({ scenario, paused: false });
-      setStatus(updated);
-      toast.success(`Switched EEG stream to "${scenario}"`);
+      onStatusChange(updated);
+      toast.success(`EEG stream switched to ${formatScenarioLabel(scenario)}`);
     } catch (e: any) {
-      toast.error(e?.message || 'Failed to update scenario');
+      toast.error(e?.message || 'Failed to switch EEG scenario');
+    } finally {
+      setUpdatingScenario(null);
     }
   };
 
@@ -64,7 +43,8 @@ export function DemoControlBar({
     if (!status) return;
     try {
       const updated = await configureStream({ paused: !status.paused });
-      setStatus(updated);
+      onStatusChange(updated);
+      toast.success(updated.paused ? 'EEG stream paused' : 'EEG stream resumed');
     } catch (e: any) {
       toast.error(e?.message || 'Failed to toggle playback');
     }
@@ -76,119 +56,79 @@ export function DemoControlBar({
     setUploading(true);
     try {
       const res = await uploadEegFile(file);
-      setStatus(res.status);
+      onStatusChange(res.status);
       toast.success(
         `Loaded ${res.filename} (${res.duration_sec}s @ ${res.sampling_rate} Hz)`
       );
     } catch (err: any) {
-      toast.error(err?.message || 'Could not parse EEG file');
+      toast.error(err?.message || 'Could not parse EEG file (.npz or .csv)');
     } finally {
       setUploading(false);
       e.target.value = '';
     }
   };
 
-  const isLive = status?.mode === 'live_lsl';
+  const isPaused = Boolean(status?.paused);
 
   return (
-    <div className="ns-control-bar">
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
-        {offline ? (
-          <span className="ns-pill ns-pill--danger">
-            <WifiOff className="w-3.5 h-3.5" />
-            Backend Offline
-          </span>
-        ) : isLive ? (
-          <span className="ns-pill ns-pill--live">
-            <Radio className="w-3.5 h-3.5" />
-            Live Muse 2 LSL ({status?.sampling_rate} Hz)
-          </span>
-        ) : (
-          <span className="ns-pill ns-pill--replay">
-            <Cpu className="w-3.5 h-3.5" />
-            Replay · Real Muse 2 EEG
-          </span>
-        )}
-
-        {status?.phase_label && !offline && (
-          <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-            {status.phase_label}
-          </span>
-        )}
-
-        {status?.ground_truth_label && predictedState && !offline && (
-          <span className="ns-pill ns-pill--live">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            GT: <strong style={{ textTransform: 'uppercase' }}>{status.ground_truth_label}</strong>
-            {' → '}
-            <strong style={{ textTransform: 'uppercase' }}>{predictedState}</strong>
-          </span>
-        )}
-      </div>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+    <div className="ns-toolbar-group" role="region" aria-label="EEG stream controls">
+      <div className="ns-segmented" role="group" aria-label="Replay scenario presets">
         {SCENARIOS.map((sc) => {
           const active = status?.scenario === sc.id;
           return (
-            <Button
+            <button
               key={sc.id}
-              size="sm"
-              variant={active ? 'default' : 'outline'}
-              style={{
-                height: '30px',
-                fontSize: '0.78rem',
-                background: active ? '#2563eb' : 'rgba(30,41,59,0.7)',
-                color: active ? '#ffffff' : '#cbd5e1',
-                borderColor: active ? '#3b82f6' : 'rgba(148,163,184,0.22)',
-              }}
-              disabled={offline}
+              type="button"
+              className="ns-btn ns-btn--seg"
+              aria-pressed={active}
+              disabled={offline || updatingScenario === sc.id}
               onClick={() => handleScenario(sc.id)}
             >
               {sc.label}
-            </Button>
+            </button>
           );
         })}
-
-        <Button
-          size="sm"
-          variant="outline"
-          style={{
-            height: '30px',
-            background: 'rgba(30,41,59,0.7)',
-            color: '#cbd5e1',
-            borderColor: 'rgba(148,163,184,0.22)',
-          }}
-          disabled={offline || !status}
-          onClick={handleTogglePause}
-          title={status?.paused ? 'Resume EEG stream' : 'Pause EEG stream'}
-        >
-          {status?.paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-        </Button>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".npz,.csv"
-          style={{ display: 'none' }}
-          onChange={handleUpload}
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          style={{
-            height: '30px',
-            fontSize: '0.78rem',
-            background: 'rgba(30,41,59,0.7)',
-            color: '#cbd5e1',
-            borderColor: 'rgba(148,163,184,0.22)',
-          }}
-          disabled={offline || uploading}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Upload className="w-3.5 h-3.5 mr-1.5" />
-          {uploading ? 'Loading...' : 'Upload .npz/.csv'}
-        </Button>
       </div>
+
+      <button
+        type="button"
+        className="ns-btn ns-btn--sm"
+        aria-pressed={isPaused}
+        aria-label={isPaused ? 'Resume EEG stream' : 'Pause EEG stream'}
+        disabled={offline || !status}
+        onClick={handleTogglePause}
+      >
+        {isPaused ? (
+          <>
+            <Play size={13} aria-hidden="true" />
+            <span>Resume</span>
+          </>
+        ) : (
+          <>
+            <Pause size={13} aria-hidden="true" />
+            <span>Pause</span>
+          </>
+        )}
+      </button>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".npz,.csv"
+        aria-label="Upload custom EEG recording file (.npz or .csv)"
+        style={{ display: 'none' }}
+        onChange={handleUpload}
+      />
+      <button
+        type="button"
+        className="ns-btn ns-btn--sm"
+        disabled={offline || uploading}
+        aria-busy={uploading}
+        onClick={() => fileInputRef.current?.click()}
+      >
+        <Upload size={13} aria-hidden="true" />
+        <span>{uploading ? 'Loading...' : 'Upload EEG'}</span>
+      </button>
     </div>
   );
 }

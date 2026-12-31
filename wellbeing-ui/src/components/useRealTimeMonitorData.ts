@@ -9,10 +9,10 @@ import {
 
 const DEFAULT_DISTRIBUTION: StateDistributionItem[] = [
   { name: 'Highly Focused', value: 35, count: 8, color: '#3b82f6' },
-  { name: 'Engaged', value: 32, count: 8, color: '#06b6d4' },
-  { name: 'Calm / Relaxed', value: 18, count: 4, color: '#8b5cf6' },
+  { name: 'Engaged', value: 32, count: 8, color: '#0ea5e9' },
+  { name: 'Calm / Relaxed', value: 18, count: 4, color: '#14b8a6' },
   { name: 'Mind Wandering', value: 10, count: 3, color: '#f59e0b' },
-  { name: 'Stressed', value: 5, count: 1, color: '#ef4444' },
+  { name: 'Stressed', value: 5, count: 1, color: '#f43f5e' },
 ];
 
 export function useRealTimeMonitorData() {

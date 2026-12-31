@@ -1,11 +1,17 @@
-import { useState, useEffect, useRef } from 'react';
-import { Button } from '../ui/button';
+import { useEffect, useRef, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Play, Pause, Clock, Waves } from 'lucide-react';
+import { Activity, Clock, Pause, Play, Waves, Wind } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useMuseData } from './useMuseData';
+import { NS_COLORS } from '../../lib/theme';
 
 type BreathPhase = 'inhale' | 'hold' | 'exhale' | 'rest';
+
+function formatTime(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
 
 export function GuidedMeditation() {
   const [isActive, setIsActive] = useState(false);
@@ -14,8 +20,18 @@ export function GuidedMeditation() {
   const [breathPattern, setBreathPattern] = useState('4-4-4-4');
   const [timeRemaining, setTimeRemaining] = useState(300);
   const [breathCount, setBreathCount] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
 
   const { calmScore, stressScore, relativeBandPowers } = useMuseData(isActive);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const parts = breathPattern.split('-').map(Number);
   const inhaleTime = parts[0] || 4;
@@ -76,53 +92,166 @@ export function GuidedMeditation() {
     };
   }, [isActive, inhaleTime, holdTime, exhaleTime, restTime]);
 
-  const getCircleSize = () => (phase === 'inhale' || phase === 'hold' ? 230 : 128);
-  const getPhaseText = () =>
-    phase === 'inhale'
-      ? 'Breathe In'
-      : phase === 'hold'
-      ? 'Hold'
-      : phase === 'exhale'
-      ? 'Breathe Out'
-      : 'Hold Empty';
-  const getPhaseColor = () =>
-    phase === 'inhale'
-      ? '#3b82f6'
-      : phase === 'hold'
-      ? '#8b5cf6'
-      : phase === 'exhale'
-      ? '#06b6d4'
-      : '#475569';
+  const targetScale = !isActive
+    ? 0.72
+    : reducedMotion
+    ? 0.85
+    : phase === 'inhale' || phase === 'hold'
+    ? 1.0
+    : 0.58;
 
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
+  const phaseText = !isActive
+    ? 'Ready'
+    : phase === 'inhale'
+    ? 'Breathe In'
+    : phase === 'hold'
+    ? 'Hold'
+    : phase === 'exhale'
+    ? 'Breathe Out'
+    : 'Hold Empty';
+
+  const phaseSubtext = !isActive
+    ? `${inhaleTime}s in · ${holdTime}s hold · ${exhaleTime}s out${restTime ? ` · ${restTime}s rest` : ''}`
+    : `${breathCount} cycle${breathCount === 1 ? '' : 's'} completed`;
+
+  const phaseColor = !isActive
+    ? '#475569'
+    : phase === 'inhale'
+    ? NS_COLORS.focusHex
+    : phase === 'hold'
+    ? NS_COLORS.spectralHex
+    : phase === 'exhale'
+    ? NS_COLORS.calmHex
+    : '#64748b';
+
+  const phaseTransitionDuration = reducedMotion
+    ? 0.2
+    : !isActive
+    ? 0.35
+    : phase === 'inhale'
+    ? inhaleTime
+    : phase === 'exhale'
+    ? exhaleTime
+    : 0.4;
 
   const alphaPct = relativeBandPowers?.alpha ?? 0;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div className="ns-panel" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div>
-          <div style={{ fontWeight: 600, fontSize: '1.05rem', color: '#f8fafc' }}>
-            Guided Breathing & EEG Biofeedback
-          </div>
-          <div style={{ fontSize: '0.84rem', color: '#94a3b8' }}>
-            Watch live Calm probability and 8–12 Hz Alpha power respond during breathing cycles
+    <div className="ns-split-stage">
+      {/* Left Calm Breathing Pacer Stage */}
+      <section
+        className="ns-surface ns-surface-pad"
+        style={{
+          padding: '36px 24px',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '24px',
+        }}
+        aria-label="Live breathing pacer"
+      >
+        <div className="ns-breath-stage">
+          <div className="ns-breath-outer-ring" aria-hidden="true" />
+          <div className="ns-breath-inner-ring" aria-hidden="true" />
+
+          <motion.div
+            className="ns-breath-orb"
+            animate={{
+              scale: targetScale,
+              backgroundColor: phaseColor,
+              opacity: isActive ? 0.88 : 0.42,
+            }}
+            transition={{
+              duration: phaseTransitionDuration,
+              ease: 'easeInOut',
+            }}
+          />
+
+          <div className="ns-breath-copy" aria-live="polite">
+            <span style={{ fontSize: '1.45rem', fontWeight: 700, color: '#ffffff' }}>
+              {phaseText}
+            </span>
+            <span style={{ fontSize: '0.8rem', color: 'rgba(255, 255, 255, 0.9)', marginTop: '4px' }}>
+              {phaseSubtext}
+            </span>
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+        <div
+          className="ns-mono"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            color: 'var(--ns-text-secondary)',
+            fontSize: '0.92rem',
+          }}
+        >
+          <Clock size={15} aria-hidden="true" />
+          <span>{formatTime(timeRemaining)} remaining</span>
+        </div>
+
+        <button
+          type="button"
+          className={isActive ? 'ns-btn ns-btn--lg ns-btn--danger' : 'ns-btn ns-btn--lg ns-btn--teal'}
+          onClick={() => {
+            if (isActive) {
+              setIsActive(false);
+            } else {
+              setTimeRemaining(duration * 60);
+              setBreathCount(0);
+              setPhase('inhale');
+              setIsActive(true);
+            }
+          }}
+        >
+          {isActive ? (
+            <>
+              <Pause size={14} aria-hidden="true" />
+              <span>Stop Biofeedback</span>
+            </>
+          ) : (
+            <>
+              <Play size={14} aria-hidden="true" />
+              <span>Start Breathing Session</span>
+            </>
+          )}
+        </button>
+      </section>
+
+      {/* Right Rail: Configuration + Live EEG Biofeedback Response */}
+      <aside className="ns-inspector-rail" style={{ position: 'static' }} aria-label="Session settings and live EEG response">
+        <div className="ns-rail-section">
+          <h2 className="ns-section-title" style={{ fontSize: '0.9rem' }}>
+            <Wind size={15} style={{ color: NS_COLORS.calmText }} aria-hidden="true" />
+            <span>Session Setup</span>
+          </h2>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>Duration</label>
+            <label
+              htmlFor="ns-meditation-duration"
+              style={{ fontSize: '0.78rem', fontWeight: 500, color: 'var(--ns-text-secondary)' }}
+            >
+              Duration
+            </label>
             <Select
               value={duration.toString()}
-              onValueChange={(val) => setDuration(Number(val))}
+              onValueChange={(val) => {
+                const next = Number(val);
+                setDuration(next);
+                if (!isActive) setTimeRemaining(next * 60);
+              }}
               disabled={isActive}
             >
-              <SelectTrigger>
+              <SelectTrigger
+                id="ns-meditation-duration"
+                style={{
+                  background: 'var(--ns-surface-inset)',
+                  borderColor: 'var(--ns-border-strong)',
+                  color: 'var(--ns-text)',
+                }}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -134,13 +263,21 @@ export function GuidedMeditation() {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>Cadence</label>
-            <Select
-              value={breathPattern}
-              onValueChange={setBreathPattern}
-              disabled={isActive}
+            <label
+              htmlFor="ns-meditation-cadence"
+              style={{ fontSize: '0.78rem', fontWeight: 500, color: 'var(--ns-text-secondary)' }}
             >
-              <SelectTrigger>
+              Respiration Cadence
+            </label>
+            <Select value={breathPattern} onValueChange={setBreathPattern} disabled={isActive}>
+              <SelectTrigger
+                id="ns-meditation-cadence"
+                style={{
+                  background: 'var(--ns-surface-inset)',
+                  borderColor: 'var(--ns-border-strong)',
+                  color: 'var(--ns-text)',
+                }}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -152,125 +289,65 @@ export function GuidedMeditation() {
           </div>
         </div>
 
-        <Button
-          onClick={() => {
-            if (isActive) {
-              setIsActive(false);
-            } else {
-              setTimeRemaining(duration * 60);
-              setBreathCount(0);
-              setPhase('inhale');
-              setIsActive(true);
-            }
-          }}
-          size="lg"
-          style={{
-            background: isActive ? '#e11d48' : '#0891b2',
-            color: '#ffffff',
-          }}
-        >
-          {isActive ? (
-            <>
-              <Pause className="w-4 h-4 mr-2" />
-              Stop Session
-            </>
-          ) : (
-            <>
-              <Play className="w-4 h-4 mr-2" />
-              Start Biofeedback Breathing
-            </>
-          )}
-        </Button>
-      </div>
+        <div className="ns-rail-section">
+          <h3 className="ns-section-title" style={{ fontSize: '0.9rem' }}>
+            Live EEG Response
+          </h3>
 
-      <div
-        className="ns-panel"
-        style={{
-          padding: '32px 20px',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '24px',
-        }}
-      >
-        <div
-          style={{
-            position: 'relative',
-            height: '250px',
-            width: '250px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <motion.div
-            animate={{ width: getCircleSize(), height: getCircleSize() }}
-            transition={{
-              duration:
-                phase === 'inhale' ? inhaleTime : phase === 'exhale' ? exhaleTime : 0.4,
-              ease: 'easeInOut',
-            }}
-            style={{
-              backgroundColor: getPhaseColor(),
-              borderRadius: '50%',
-              opacity: 0.78,
-              boxShadow: `0 0 48px ${getPhaseColor()}55`,
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              textAlign: 'center',
-            }}
-          >
-            <span style={{ fontSize: '1.5rem', fontWeight: 700, color: '#ffffff' }}>
-              {getPhaseText()}
-            </span>
-            {isActive && (
-              <span style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.85)', marginTop: '4px' }}>
-                {breathCount} cycles
-              </span>
-            )}
+          <div className="ns-stack" style={{ gap: '12px' }}>
+            <div className="ns-meter-row">
+              <div className="ns-meter-head">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--ns-text-secondary)' }}>
+                  <Waves size={13} style={{ color: NS_COLORS.calmText }} aria-hidden="true" />
+                  EEG Calm
+                </span>
+                <span className="ns-mono" style={{ fontWeight: 600, color: NS_COLORS.calmText }}>
+                  {isActive ? `${calmScore}%` : '—'}
+                </span>
+              </div>
+              <div className="ns-bar-track">
+                <div
+                  className="ns-bar-fill"
+                  style={{ width: `${isActive ? calmScore : 0}%`, background: NS_COLORS.calm }}
+                />
+              </div>
+            </div>
+
+            <div className="ns-meter-row">
+              <div className="ns-meter-head">
+                <span style={{ color: 'var(--ns-text-secondary)' }}>Alpha Band (8–12 Hz)</span>
+                <span className="ns-mono" style={{ fontWeight: 600, color: NS_COLORS.spectralText }}>
+                  {isActive ? `${alphaPct.toFixed(1)}%` : '—'}
+                </span>
+              </div>
+              <div className="ns-bar-track">
+                <div
+                  className="ns-bar-fill"
+                  style={{ width: `${isActive ? Math.min(100, alphaPct) : 0}%`, background: NS_COLORS.spectral }}
+                />
+              </div>
+            </div>
+
+            <div className="ns-meter-row">
+              <div className="ns-meter-head">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--ns-text-secondary)' }}>
+                  <Activity size={13} style={{ color: NS_COLORS.stressText }} aria-hidden="true" />
+                  EEG Stress
+                </span>
+                <span className="ns-mono" style={{ fontWeight: 600, color: NS_COLORS.stressText }}>
+                  {isActive ? `${stressScore}%` : '—'}
+                </span>
+              </div>
+              <div className="ns-bar-track">
+                <div
+                  className="ns-bar-fill"
+                  style={{ width: `${isActive ? stressScore : 0}%`, background: NS_COLORS.stress }}
+                />
+              </div>
+            </div>
           </div>
         </div>
-
-        {isActive && (
-          <div style={{ width: '100%', maxWidth: '580px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', color: '#cbd5e1', fontVariantNumeric: 'tabular-nums' }}>
-              <Clock className="w-4 h-4" />
-              <span>{formatTime(timeRemaining)} remaining</span>
-            </div>
-
-            <div className="ns-kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-              <div className="ns-kpi-card" style={{ padding: '14px' }}>
-                <span className="ns-kpi-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Waves className="w-3.5 h-3.5 text-cyan-400" /> EEG Calm
-                </span>
-                <div className="ns-kpi-value" style={{ fontSize: '1.5rem', color: '#22d3ee' }}>
-                  {calmScore}%
-                </div>
-              </div>
-              <div className="ns-kpi-card" style={{ padding: '14px' }}>
-                <span className="ns-kpi-label">Alpha Band %</span>
-                <div className="ns-kpi-value" style={{ fontSize: '1.5rem', color: '#818cf8' }}>
-                  {alphaPct.toFixed(1)}%
-                </div>
-              </div>
-              <div className="ns-kpi-card" style={{ padding: '14px' }}>
-                <span className="ns-kpi-label">EEG Stress</span>
-                <div className="ns-kpi-value" style={{ fontSize: '1.5rem', color: '#fb7185' }}>
-                  {stressScore}%
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+      </aside>
     </div>
   );
 }

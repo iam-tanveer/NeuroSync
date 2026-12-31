@@ -1,4 +1,4 @@
-import { AlertCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 
 interface InstructorAdviceProps {
   criticalAlert?: {
@@ -10,51 +10,48 @@ interface InstructorAdviceProps {
 
 export function InstructorAdvice({ criticalAlert }: InstructorAdviceProps) {
   const activeAlert = criticalAlert || {
-    title: 'Cohort operating within normal cognitive load',
+    title: 'Cohort operating within balanced cognitive load',
     severity: 'low' as const,
-    recommendation: 'Continue current pacing and check in after dense concepts.',
+    recommendation: 'Maintain current pacing and check in after dense concepts.',
   };
 
-  const borderColor =
+  const severityMeta =
     activeAlert.severity === 'high'
-      ? 'rgba(244,63,94,0.45)'
+      ? {
+          cls: 'ns-banner ns-banner--high',
+          pillCls: 'ns-pill ns-pill--danger',
+          pillLabel: 'Intervention Suggested',
+          Icon: AlertTriangle,
+        }
       : activeAlert.severity === 'medium'
-      ? 'rgba(245,158,11,0.45)'
-      : 'rgba(16,185,129,0.35)';
+      ? {
+          cls: 'ns-banner ns-banner--medium',
+          pillCls: 'ns-pill ns-pill--warn',
+          pillLabel: 'Attention Dip',
+          Icon: Info,
+        }
+      : {
+          cls: 'ns-banner ns-banner--low',
+          pillCls: 'ns-pill ns-pill--live',
+          pillLabel: 'Balanced Load',
+          Icon: CheckCircle2,
+        };
 
-  const bgColor =
-    activeAlert.severity === 'high'
-      ? 'rgba(244,63,94,0.1)'
-      : activeAlert.severity === 'medium'
-      ? 'rgba(245,158,11,0.1)'
-      : 'rgba(16,185,129,0.08)';
-
-  const textColor =
-    activeAlert.severity === 'high'
-      ? '#fecdd3'
-      : activeAlert.severity === 'medium'
-      ? '#fde68a'
-      : '#a7f3d0';
+  const Icon = severityMeta.Icon;
 
   return (
-    <div
-      className="ns-panel"
-      style={{
-        padding: '14px 18px',
-        borderColor,
-        background: bgColor,
-        color: textColor,
-        display: 'flex',
-        alignItems: 'center',
-        gap: '12px',
-        fontSize: '0.9rem',
-      }}
-    >
-      <AlertCircle className="w-4 h-4 shrink-0" />
-      <div>
-        <strong>Cohort Intervention Engine:</strong> {activeAlert.title} —{' '}
-        <span style={{ color: '#f8fafc' }}>{activeAlert.recommendation}</span>
+    <div className={severityMeta.cls} role="status" aria-live="polite">
+      <div className="ns-banner-left">
+        <Icon size={16} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+        <div>
+          <strong style={{ color: 'var(--ns-text)', fontWeight: 600 }}>
+            {activeAlert.title}.
+          </strong>{' '}
+          <span style={{ color: 'var(--ns-text-secondary)' }}>{activeAlert.recommendation}</span>
+        </div>
       </div>
+
+      <span className={severityMeta.pillCls}>{severityMeta.pillLabel}</span>
     </div>
   );
 }

@@ -1,23 +1,15 @@
-import { Brain, Activity, Users, Zap, AlertCircle, Loader2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import {
-  PieChart,
-  Pie,
-  Cell,
-  ResponsiveContainer,
-  Legend,
-  Tooltip,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-} from 'recharts';
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Radio,
+  UserCheck,
+} from 'lucide-react';
 import { StateDistributionItem, StudentNode } from '../lib/api';
+import { NS_COLORS } from '../lib/theme';
 
 interface RealTimeMonitorProps {
-  classFocus: number;
-  classStress: number;
-  classEngagement: number;
   activeStudents: number;
   highStressStudents: number;
   stateDistribution: StateDistributionItem[];
@@ -27,10 +19,21 @@ interface RealTimeMonitorProps {
   error: string | null;
 }
 
+type NodeFilter = 'all' | 'stress' | 'focus' | 'calm';
+
+const STATE_BAR_COLOR: Record<string, string> = {
+  focus: NS_COLORS.focus,
+  calm: NS_COLORS.calm,
+  stress: NS_COLORS.stress,
+};
+
+const STATE_PILL_CLASS: Record<string, string> = {
+  focus: 'ns-pill ns-pill--focus',
+  calm: 'ns-pill ns-pill--calm',
+  stress: 'ns-pill ns-pill--danger',
+};
+
 export function RealTimeMonitor({
-  classFocus,
-  classStress,
-  classEngagement,
   activeStudents,
   highStressStudents,
   stateDistribution,
@@ -39,213 +42,366 @@ export function RealTimeMonitor({
   sourceMode,
   error,
 }: RealTimeMonitorProps) {
-  const renderMetric = (value: number, color: string) => {
-    if (error) return <span style={{ color: '#fda4af', fontSize: '1.1rem' }}>Offline</span>;
-    if (activeStudents === 0) return <Loader2 className="w-6 h-6 animate-spin text-slate-400" />;
-    return <span style={{ color }}>{value.toFixed(1)}%</span>;
-  };
+  const [filter, setFilter] = useState<NodeFilter>('all');
+  const [selectedNodeId, setSelectedNodeId] = useState<number>(1);
+
+  const counts = useMemo(() => {
+    let stress = 0;
+    let focus = 0;
+    let calm = 0;
+    for (const n of studentNodes) {
+      if (n.state === 'stress') stress += 1;
+      else if (n.state === 'focus') focus += 1;
+      else if (n.state === 'calm') calm += 1;
+    }
+    return { all: studentNodes.length, stress, focus, calm };
+  }, [studentNodes]);
+
+  const filteredNodes = useMemo(() => {
+    if (filter === 'all') return studentNodes;
+    return studentNodes.filter((n) => n.state === filter);
+  }, [studentNodes, filter]);
+
+  const selectedNode = useMemo(() => {
+    return (
+      studentNodes.find((n) => n.id === selectedNodeId) ||
+      studentNodes[0] ||
+      null
+    );
+  }, [studentNodes, selectedNodeId]);
+
+  const watchlistNodes = useMemo(() => {
+    return [...studentNodes]
+      .sort((a, b) => b.stress - a.stress)
+      .slice(0, 5);
+  }, [studentNodes]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {/* Live Status Strip */}
-      <div
-        className="ns-panel"
-        style={{
-          padding: '14px 18px',
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '12px',
-          borderColor: 'rgba(16,185,129,0.28)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <span
-            style={{
-              width: '10px',
-              height: '10px',
-              borderRadius: '999px',
-              background: '#10b981',
-              boxShadow: '0 0 12px #10b981',
-            }}
-          />
-          <div>
-            <div style={{ fontWeight: 600, color: '#f8fafc', fontSize: '0.95rem' }}>
-              Simulated Cohort Telemetry · {moduleLabel}
-            </div>
-            <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-              {activeStudents || 24} virtual students sampled from real Muse 2 EEG windows ·{' '}
-              {highStressStudents} high stress
-            </div>
-          </div>
-        </div>
-        <span className="ns-pill ns-pill--live">
-          {sourceMode === 'live_lsl' ? 'Live LSL + Cohort' : 'Real-EEG Cohort Simulation'}
-        </span>
-      </div>
-
+    <div className="ns-stack">
       {error && (
-        <div
-          className="ns-panel"
-          style={{
-            padding: '14px 18px',
-            borderColor: 'rgba(244,63,94,0.45)',
-            background: 'rgba(244,63,94,0.1)',
-            color: '#fecdd3',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            fontSize: '0.88rem',
-          }}
-        >
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>
-            <strong>Backend Connection Error:</strong> {error}. Make sure the FastAPI backend is running on port 8000.
-          </span>
+        <div className="ns-banner ns-banner--high" role="alert">
+          <div className="ns-banner-left">
+            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+            <span>
+              <strong style={{ color: 'var(--ns-text)' }}>Backend Connection Error:</strong>{' '}
+              {error}. Ensure the FastAPI server is running on port 8000.
+            </span>
+          </div>
         </div>
       )}
 
-      {/* 3 Core Cohort Cards */}
-      <div className="ns-kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-        <div className="ns-kpi-card">
-          <span className="ns-kpi-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Brain className="w-3.5 h-3.5 text-blue-400" /> Mean Cohort Focus
-          </span>
-          <div className="ns-kpi-value">{renderMetric(classFocus, '#60a5fa')}</div>
-          <div className="ns-progress-track">
-            <div className="ns-progress-fill" style={{ width: `${classFocus}%`, background: '#3b82f6' }} />
-          </div>
-        </div>
-
-        <div className="ns-kpi-card">
-          <span className="ns-kpi-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Activity className="w-3.5 h-3.5 text-rose-400" /> Mean Cohort Stress
-          </span>
-          <div className="ns-kpi-value">{renderMetric(classStress, '#fb7185')}</div>
-          <div className="ns-progress-track">
-            <div className="ns-progress-fill" style={{ width: `${classStress}%`, background: '#f43f5e' }} />
-          </div>
-        </div>
-
-        <div className="ns-kpi-card">
-          <span className="ns-kpi-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Zap className="w-3.5 h-3.5 text-cyan-400" /> Mean Engagement
-          </span>
-          <div className="ns-kpi-value">{renderMetric(classEngagement, '#22d3ee')}</div>
-          <div className="ns-progress-track">
-            <div className="ns-progress-fill" style={{ width: `${classEngagement}%`, background: '#06b6d4' }} />
-          </div>
-        </div>
-      </div>
-
-      {/* 24-Student Live EEG Node Grid */}
-      {studentNodes.length > 0 && (
-        <div className="ns-panel" style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-            <div>
-              <div style={{ fontWeight: 600, color: '#f8fafc' }}>
-                24-Student Cohort Matrix (Real-EEG Inference)
+      {/* Master-Detail Classroom Cockpit */}
+      <div className="ns-master-detail">
+        {/* Left Master Stage: 6x4 Classroom Seating Grid + Stacked Distribution */}
+        <div className="ns-stack">
+          <section className="ns-surface ns-surface-pad" aria-label="24-student classroom EEG matrix">
+            <div className="ns-section-head">
+              <div>
+                <h2 className="ns-section-title">
+                  <Radio
+                    size={15}
+                    style={{ color: error ? NS_COLORS.stressText : NS_COLORS.liveText }}
+                    aria-hidden="true"
+                  />
+                  <span>Classroom Matrix · {moduleLabel}</span>
+                </h2>
+                <p className="ns-section-sub">
+                  <span className="ns-mono">S-01</span> is the active EEG stream;{' '}
+                  <span className="ns-mono">S-02..S-24</span> sample staggered 8s Muse 2 windows (
+                  {sourceMode === 'live_lsl' ? 'Live LSL + Cohort' : 'Real-EEG Replay'}).
+                </p>
               </div>
-              <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                S-01 tracks the active stream; S-02..S-24 sample staggered 8s Muse 2 EEG windows
+
+              <div className="ns-segmented" role="group" aria-label="Filter classroom nodes by state">
+                {(
+                  [
+                    { id: 'all', label: `All (${counts.all || 24})` },
+                    { id: 'stress', label: `Stress (${counts.stress})` },
+                    { id: 'focus', label: `Focus (${counts.focus})` },
+                    { id: 'calm', label: `Calm (${counts.calm})` },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="ns-btn ns-btn--seg"
+                    aria-pressed={filter === item.id}
+                    onClick={() => setFilter(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '8px', fontSize: '0.75rem' }}>
-              <span className="ns-pill ns-pill--replay">Focus</span>
-              <span className="ns-pill ns-pill--live">Calm</span>
-              <span className="ns-pill ns-pill--danger">Stress</span>
-            </div>
-          </div>
-          <div className="ns-cohort-grid">
-            {studentNodes.map((n) => (
+
+            {studentNodes.length === 0 ? (
+              <div className="ns-classroom-grid" aria-busy="true">
+                {Array.from({ length: 18 }).map((_, idx) => (
+                  <div key={idx} className="ns-skeleton" style={{ height: '74px' }} />
+                ))}
+              </div>
+            ) : filteredNodes.length === 0 ? (
+              <div className="ns-empty-state" style={{ padding: '32px 16px' }}>
+                <p style={{ color: 'var(--ns-text-secondary)', fontSize: '0.88rem', margin: 0 }}>
+                  No students are currently in the <strong>{filter}</strong> state.
+                </p>
+                <button
+                  type="button"
+                  className="ns-btn ns-btn--sm"
+                  onClick={() => setFilter('all')}
+                >
+                  Show all {studentNodes.length} nodes
+                </button>
+              </div>
+            ) : (
+              <div className="ns-classroom-grid">
+                {filteredNodes.map((node) => {
+                  const dominantPct = Math.round(Math.max(node.focus, node.stress, node.calm));
+                  const isSelected = selectedNode?.id === node.id;
+                  const barColor = STATE_BAR_COLOR[node.state] || NS_COLORS.focus;
+                  return (
+                    <button
+                      key={node.id}
+                      type="button"
+                      className={`ns-seat ns-seat--${node.state}`}
+                      aria-pressed={isSelected}
+                      aria-label={`${node.label}${node.id === 1 ? ' live stream' : ''}, ${node.state}, Focus ${node.focus}%, Stress ${node.stress}%, Calm ${node.calm}%`}
+                      onClick={() => setSelectedNodeId(node.id)}
+                    >
+                      <div className="ns-seat-top">
+                        <span className="ns-seat-id">
+                          {node.label}
+                          {node.id === 1 ? ' · LIVE' : ''}
+                        </span>
+                        <span
+                          style={{
+                            width: '7px',
+                            height: '7px',
+                            borderRadius: '999px',
+                            background: barColor,
+                          }}
+                          aria-hidden="true"
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '4px' }}>
+                        <span className="ns-seat-state">{node.state}</span>
+                        <span className="ns-seat-conf">{dominantPct}%</span>
+                      </div>
+
+                      <div className="ns-bar-track" style={{ height: '4px' }} aria-hidden="true">
+                        <div
+                          className="ns-bar-fill"
+                          style={{ width: `${dominantPct}%`, background: barColor }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Clean Proportional Stacked Distribution Bar (Replaces redundant Pie+Bar) */}
+            <div
+              style={{
+                marginTop: '20px',
+                paddingTop: '16px',
+                borderTop: '1px solid var(--ns-border)',
+              }}
+            >
               <div
-                key={n.id}
-                className={`ns-student-node ns-student-node--${n.state}`}
-                title={`${n.label}: ${n.state} (Focus ${n.focus}%, Stress ${n.stress}%, Calm ${n.calm}%)`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: '10px',
+                  fontSize: '0.8rem',
+                }}
               >
-                <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#cbd5e1' }}>
-                  {n.label}
-                </div>
-                <div style={{ fontSize: '0.72rem', textTransform: 'capitalize', color: '#f8fafc', marginTop: '2px' }}>
-                  {n.state}
-                </div>
-                <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
-                  {Math.round(Math.max(n.focus, n.stress, n.calm))}%
-                </div>
+                <span style={{ fontWeight: 600, color: 'var(--ns-text)' }}>
+                  Cohort State Distribution
+                </span>
+                <span className="ns-mono" style={{ color: 'var(--ns-text-muted)' }}>
+                  {activeStudents || 24} total nodes
+                </span>
               </div>
-            ))}
-          </div>
-        </div>
-      )}
 
-      {/* Distribution Charts */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
-        <div className="ns-panel" style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, color: '#f8fafc', marginBottom: '2px' }}>
-            <Users className="w-4 h-4 text-sky-400" />
-            Cognitive State Distribution
-          </div>
-          <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginBottom: '12px' }}>
-            Aggregated across {activeStudents || 24} simulated nodes
-          </div>
-          <ResponsiveContainer width="100%" height={240}>
-            <PieChart>
-              <Pie
-                data={stateDistribution}
-                cx="50%"
-                cy="50%"
-                labelLine={false}
-                label={({ value }) => (value > 0 ? `${value}%` : '')}
-                outerRadius={78}
-                dataKey="value"
-                isAnimationActive={false}
-              >
-                {stateDistribution.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.color} />
+              <div className="ns-stacked-bar" role="img" aria-label="Proportional cognitive state distribution">
+                {stateDistribution.map((item) =>
+                  item.value > 0 ? (
+                    <div
+                      key={item.name}
+                      className="ns-stacked-seg"
+                      style={{ width: `${item.value}%`, background: item.color }}
+                      title={`${item.name}: ${item.count} students (${item.value}%)`}
+                    />
+                  ) : null
+                )}
+              </div>
+
+              <div className="ns-legend-grid">
+                {stateDistribution.map((item) => (
+                  <span key={item.name} className="ns-legend-item">
+                    <span
+                      style={{
+                        width: '9px',
+                        height: '9px',
+                        borderRadius: '3px',
+                        background: item.color,
+                        flexShrink: 0,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span>{item.name}</span>
+                    <strong className="ns-mono" style={{ color: 'var(--ns-text)', fontSize: '0.76rem' }}>
+                      {item.count} ({item.value}%)
+                    </strong>
+                  </span>
                 ))}
-              </Pie>
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#0f172a',
-                  border: '1px solid rgba(148,163,184,0.25)',
-                  borderRadius: '10px',
-                  color: '#f8fafc',
-                }}
-              />
-              <Legend />
-            </PieChart>
-          </ResponsiveContainer>
+              </div>
+            </div>
+          </section>
         </div>
 
-        <div className="ns-panel" style={{ padding: '20px' }}>
-          <div style={{ fontWeight: 600, color: '#f8fafc', marginBottom: '2px' }}>
-            State Share (%)
+        {/* Right Sticky Detail Rail: Selected Student Inspector + Stress Watchlist */}
+        <aside className="ns-inspector-rail" aria-label="Selected student inspector and stress watchlist">
+          <div className="ns-rail-section">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <span className="ns-section-title" style={{ fontSize: '0.88rem' }}>
+                <UserCheck size={15} style={{ color: NS_COLORS.focusText }} aria-hidden="true" />
+                <span>Node Inspector</span>
+              </span>
+              {selectedNode && (
+                <span className={STATE_PILL_CLASS[selectedNode.state] || 'ns-pill'}>
+                  {selectedNode.state.toUpperCase()}
+                </span>
+              )}
+            </div>
+
+            {selectedNode ? (
+              <>
+                <div>
+                  <div className="ns-mono" style={{ fontSize: '1.25rem', fontWeight: 700 }}>
+                    {selectedNode.label}
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--ns-text-muted)' }}>
+                    {selectedNode.id === 1
+                      ? 'Active primary Muse 2 EEG stream'
+                      : 'Staggered 8s cohort EEG window'}
+                  </div>
+                </div>
+
+                <div className="ns-stack" style={{ gap: '10px' }} aria-live="polite">
+                  <div className="ns-meter-row">
+                    <div className="ns-meter-head">
+                      <span style={{ color: 'var(--ns-text-secondary)' }}>Focus Probability</span>
+                      <span className="ns-mono" style={{ fontWeight: 600, color: NS_COLORS.focusText }}>
+                        {selectedNode.focus.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="ns-bar-track">
+                      <div
+                        className="ns-bar-fill"
+                        style={{ width: `${selectedNode.focus}%`, background: NS_COLORS.focus }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="ns-meter-row">
+                    <div className="ns-meter-head">
+                      <span style={{ color: 'var(--ns-text-secondary)' }}>Calm / Alpha</span>
+                      <span className="ns-mono" style={{ fontWeight: 600, color: NS_COLORS.calmText }}>
+                        {selectedNode.calm.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="ns-bar-track">
+                      <div
+                        className="ns-bar-fill"
+                        style={{ width: `${selectedNode.calm}%`, background: NS_COLORS.calm }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="ns-meter-row">
+                    <div className="ns-meter-head">
+                      <span style={{ color: 'var(--ns-text-secondary)' }}>Stress Load</span>
+                      <span className="ns-mono" style={{ fontWeight: 600, color: NS_COLORS.stressText }}>
+                        {selectedNode.stress.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="ns-bar-track">
+                      <div
+                        className="ns-bar-fill"
+                        style={{ width: `${selectedNode.stress}%`, background: NS_COLORS.stress }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="ns-skeleton" style={{ height: '124px' }} />
+            )}
           </div>
-          <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginBottom: '12px' }}>
-            Live proportion of cohort per cognitive state
-          </div>
-          <ResponsiveContainer width="100%" height={240}>
-            <BarChart data={stateDistribution}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
-              <XAxis dataKey="name" angle={-15} textAnchor="end" height={64} />
-              <YAxis domain={[0, 100]} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#0f172a',
-                  border: '1px solid rgba(148,163,184,0.25)',
-                  borderRadius: '10px',
-                  color: '#f8fafc',
-                }}
-              />
-              <Bar dataKey="value" name="Share %" radius={[6, 6, 0, 0]} isAnimationActive={false}>
-                {stateDistribution.map((entry, index) => (
-                  <Cell key={`bar-${index}`} fill={entry.color} />
+
+          <div className="ns-rail-section">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <span className="ns-section-title" style={{ fontSize: '0.88rem' }}>
+                {highStressStudents > 0 ? (
+                  <AlertTriangle size={15} style={{ color: NS_COLORS.warningText }} aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 size={15} style={{ color: NS_COLORS.liveText }} aria-hidden="true" />
+                )}
+                <span>Stress Watchlist</span>
+              </span>
+              <span className={highStressStudents > 0 ? 'ns-pill ns-pill--danger' : 'ns-pill ns-pill--live'}>
+                {highStressStudents} ≥ 45%
+              </span>
+            </div>
+
+            {watchlistNodes.length === 0 ? (
+              <div className="ns-stack" style={{ gap: '8px' }}>
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="ns-skeleton" style={{ height: '38px' }} />
                 ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {watchlistNodes.map((node) => {
+                  const elevated = node.stress >= 45;
+                  return (
+                    <button
+                      key={node.id}
+                      type="button"
+                      className="ns-watch-btn"
+                      aria-pressed={selectedNode?.id === node.id}
+                      onClick={() => setSelectedNodeId(node.id)}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                        <span className="ns-mono" style={{ fontWeight: 600, fontSize: '0.8rem' }}>
+                          {node.label}
+                        </span>
+                        <span style={{ fontSize: '0.76rem', color: 'var(--ns-text-muted)', textTransform: 'capitalize' }}>
+                          {node.state}
+                        </span>
+                      </span>
+
+                      <span
+                        className="ns-mono"
+                        style={{
+                          fontSize: '0.8rem',
+                          fontWeight: 600,
+                          color: elevated ? NS_COLORS.stressText : 'var(--ns-text-secondary)',
+                        }}
+                      >
+                        {node.stress.toFixed(0)}% stress
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </aside>
       </div>
     </div>
   );
